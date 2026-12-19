@@ -34,15 +34,6 @@ jobs:
       - name: Build frontend bundle for desktop (.exe)
         run: npx vite build --base=./
 
-      - name: Configure and compile native C++20 engine (winsweep-engine.exe)
-        run: |
-          cmake -S engine -B engine/build -A x64
-          cmake --build engine/build --config Release
-          if (-not (Test-Path "engine/build/Release/winsweep-engine.exe")) {
-            throw "winsweep-engine.exe was not generated."
-          }
-          Get-Item "engine/build/Release/winsweep-engine.exe" | Select-Object Name, Length
-
       - name: Install Electron & electron-builder
         run: npm install --no-save --legacy-peer-deps electron@35 electron-builder@26
 
@@ -52,13 +43,6 @@ jobs:
           Write-Host "Using Electron version: $electronVersion"
           npx electron-builder --config electron-builder.json --win --x64 --publish never "-c.electronVersion=$electronVersion"
           Get-ChildItem -Path release -Filter "*.exe" | Select-Object Name, Length
-
-      - name: Upload standalone C++ engine artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: winsweep-engine-exe
-          path: engine/build/Release/winsweep-engine.exe
-          if-no-files-found: error
 
       - name: Upload Windows App Installer & Portable .exe artifacts
         uses: actions/upload-artifact@v4
@@ -73,4 +57,3 @@ jobs:
         with:
           files: |
             release/*.exe
-            engine/build/Release/winsweep-engine.exe

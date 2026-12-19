@@ -22,7 +22,7 @@ import type {
 } from '../../types/app';
 import { t } from '../../data/i18n';
 import { formatMB } from '../../utils/speech';
-import { generateRemovalScript, POWERSHELL_SYSTEM_EXPORT_CMD } from '../../data/cppEngine';
+import { generateRemovalScript, POWERSHELL_SYSTEM_EXPORT_CMD } from '../../utils/systemScanner';
 import { downloadTextFile } from '../../utils/export';
 
 interface DriversViewProps {

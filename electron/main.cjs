@@ -3,12 +3,8 @@ const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
 
-function getEnginePath() {
-  if (app.isPackaged) {
-    return path.join(process.resourcesPath, 'engine', 'winsweep-engine.exe');
-  }
-  return path.join(__dirname, '..', 'engine', 'build', 'Release', 'winsweep-engine.exe');
-}
+const ALLOWED_REG_KEY_RE =
+  /^HKLM\\SOFTWARE\\(WOW6432Node\\)?Classes\\(CLSID|Interface|TypeLib|AppID)\\\{[0-9A-Fa-f-]{36}\}$/i;
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -80,7 +76,6 @@ function measureFolder(dirPath) {
   }
 }
 
-// Uses pnputil.exe directly and clean read-only PowerShell (NO -ExecutionPolicy Bypass, NO Win32_BaseBoard fingerprinting)
 ipcMain.handle('winsweep:detect-system', async () => {
   if (process.platform !== 'win32') {
     return { ok: false, error: 'Native hardware scan requires Windows 11.' };
@@ -140,28 +135,131 @@ ipcMain.handle('winsweep:detect-system', async () => {
   };
 });
 
-ipcMain.handle('winsweep:scan-native', async () => {
-  const engine = getEnginePath();
-  if (!fs.existsSync(engine)) {
-    return { ok: false, error: 'winsweep-engine.exe not bundled at ' + engine };
-  }
-  const res = await runCmd(engine, [], 30000);
-  return res.ok ? { ok: true, output: res.stdout } : { ok: false, error: res.error };
-});
-
+// Direct pnputil.exe driver removal (C++ engine removed)
 ipcMain.handle('winsweep:remove-native', async (_event, { infName, execute }) => {
-  const engine = getEnginePath();
-  if (!fs.existsSync(engine)) {
-    return { ok: false, error: 'winsweep-engine.exe not found.' };
+  if (process.platform !== 'win32') {
+    return { ok: false, error: 'Driver removal requires Windows 11.' };
   }
   const safeInf = String(infName || '').trim();
   if (!/^oem\d+\.inf$/i.test(safeInf)) {
     return { ok: false, error: 'Invalid INF filename format.' };
   }
-  const args = ['--remove', safeInf];
-  if (execute) args.push('--execute');
-  const res = await runCmd(engine, args, 60000);
+  if (!execute) {
+    return { ok: true, output: `Validated ${safeInf} for removal.` };
+  }
+  const res = await runCmd('pnputil.exe', ['/delete-driver', safeInf, '/uninstall', '/force'], 60000);
   return res.ok ? { ok: true, output: res.stdout } : { ok: false, error: res.error };
+});
+
+// Specialized Registry Cleaner: scan orphaned driver CLSID/COM/TypeLib/AppID keys
+ipcMain.handle('winsweep:scan-registry', async () => {
+  if (process.platform !== 'win32') {
+    return { ok: false, error: 'Registry scan requires Windows 11.' };
+  }
+
+  const psScan = `
+$roots = @(
+  @{ Path = 'HKLM:\\SOFTWARE\\Classes\\CLSID'; Hive = 'HKLM\\SOFTWARE\\Classes\\CLSID'; Kind = 'CLSID'; Arch = '64-bit' },
+  @{ Path = 'HKLM:\\SOFTWARE\\WOW6432Node\\Classes\\CLSID'; Hive = 'HKLM\\SOFTWARE\\WOW6432Node\\Classes\\CLSID'; Kind = 'CLSID'; Arch = '32-bit' },
+  @{ Path = 'HKLM:\\SOFTWARE\\Classes\\TypeLib'; Hive = 'HKLM\\SOFTWARE\\Classes\\TypeLib'; Kind = 'TypeLib'; Arch = '64-bit' },
+  @{ Path = 'HKLM:\\SOFTWARE\\Classes\\AppID'; Hive = 'HKLM\\SOFTWARE\\Classes\\AppID'; Kind = 'AppID'; Arch = '64-bit' }
+)
+$driverHints = 'DriverStore|FileRepository|System32\\\\drivers|AMD|Radeon|ATICL|NVIDIA|nv_|Intel|igfx|Realtek|rtk|Razer|Logitech|Corsair|Nahimic|SteelSeries|Elgato|ASMedia'
+$results = @()
+foreach ($root in $roots) {
+  if (-not (Test-Path $root.Path)) { continue }
+  Get-ChildItem $root.Path -ErrorAction SilentlyContinue | ForEach-Object {
+    $guid = $_.PSChildName
+    if ($guid -notmatch '^\\{[0-9A-Fa-f\\-]{36}\\}$') { return }
+    $inproc = Join-Path $_.PSPath 'InprocServer32'
+    $local = Join-Path $_.PSPath 'LocalServer32'
+    $targetPath = $null
+    if (Test-Path $inproc) { $targetPath = (Get-ItemProperty $inproc -ErrorAction SilentlyContinue).'(default)' }
+    elseif (Test-Path $local) { $targetPath = (Get-ItemProperty $local -ErrorAction SilentlyContinue).'(default)' }
+    if (-not $targetPath) { return }
+    $clean = ($targetPath -replace '^"([^"]+)".*$','$1' -replace '\\s+[-/].*$','').Trim()
+    if ($clean -notmatch $driverHints) { return }
+    $expanded = [Environment]::ExpandEnvironmentVariables($clean)
+    if ($expanded -and ($expanded -match '^[A-Za-z]:\\\\') -and -not (Test-Path $expanded)) {
+      $vendor = if ($expanded -match 'AMD|Radeon|ATICL') { 'AMD' }
+        elseif ($expanded -match 'NVIDIA|nv_') { 'NVIDIA' }
+        elseif ($expanded -match 'Intel|igfx') { 'Intel' }
+        elseif ($expanded -match 'Realtek|rtk') { 'Realtek' }
+        else { 'Third-Party Driver' }
+      $results += @{
+        keyPath = "$($root.Hive)\\$guid"
+        clsid = $guid
+        keyType = if ($root.Kind -eq 'CLSID') { 'COM' } else { $root.Kind }
+        architecture = $root.Arch
+        provider = $vendor
+        missingTarget = $expanded
+        displayName = [string](Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).'(default)'
+      }
+    }
+  }
+}
+$results | ConvertTo-Json -Depth 4 -Compress
+`;
+
+  const res = await runCmd('powershell.exe', ['-NoProfile', '-Command', psScan], 60000);
+  if (!res.ok) {
+    return { ok: false, error: res.error };
+  }
+  try {
+    const raw = res.stdout ? JSON.parse(res.stdout) : [];
+    const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+    return { ok: true, keys: list };
+  } catch (err) {
+    return { ok: false, error: 'Failed to parse registry scan output: ' + err.message };
+  }
+});
+
+// Secure Registry Removal: validates GUID allowlist, backs up every key via reg.exe export first
+ipcMain.handle('winsweep:remove-registry', async (_event, keyPaths) => {
+  if (process.platform !== 'win32') {
+    return { ok: false, removed: [], failed: [], error: 'Registry cleanup requires Windows 11.' };
+  }
+  const input = Array.isArray(keyPaths) ? keyPaths : [];
+  const safeKeys = input
+    .map((k) => String(k || '').trim().replace(/^HKEY_LOCAL_MACHINE\\/i, 'HKLM\\'))
+    .filter((k) => ALLOWED_REG_KEY_RE.test(k));
+
+  if (safeKeys.length === 0) {
+    return { ok: false, removed: [], failed: [], error: 'No valid CLSID/COM driver keys provided.' };
+  }
+
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const backupDir = path.join(app.getPath('desktop'), `WinSweep-RegBackup-${stamp}`);
+  try {
+    fs.mkdirSync(backupDir, { recursive: true });
+  } catch (err) {
+    return { ok: false, removed: [], failed: [], error: 'Could not create backup folder: ' + err.message };
+  }
+
+  const removed = [];
+  const failed = [];
+
+  for (let i = 0; i < safeKeys.length; i++) {
+    const keyPath = safeKeys[i];
+    const guidMatch = keyPath.match(/\{[0-9A-Fa-f-]{36}\}/);
+    const shortId = guidMatch ? guidMatch[0].replace(/[^A-Za-z0-9]/g, '').slice(0, 8) : String(i + 1);
+    const backupFile = path.join(backupDir, `key-${i + 1}-${shortId}.reg`);
+
+    // Always export backup before deletion
+    const exp = await runCmd('reg.exe', ['export', keyPath, backupFile, '/y'], 20000);
+    if (!exp.ok) {
+      failed.push({ keyPath, error: exp.error || 'Backup export failed; deletion aborted.' });
+      continue;
+    }
+    const del = await runCmd('reg.exe', ['delete', keyPath, '/f'], 20000);
+    if (del.ok) {
+      removed.push(keyPath);
+    } else {
+      failed.push({ keyPath, error: del.error || 'Deletion failed (run as Administrator).' });
+    }
+  }
+
+  return { ok: removed.length > 0 || failed.length === 0, removed, failed, backupDir };
 });
 
 ipcMain.handle('winsweep:create-restore-point', async (_event, label) => {

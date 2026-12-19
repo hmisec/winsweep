@@ -24,14 +24,32 @@ export type SelectionPreset = 'minimum' | 'recommended' | 'standard';
 export type NavTab =
   | 'dashboard'
   | 'drivers'
+  | 'registry'
   | 'updates'
   | 'cleanup'
   | 'backups'
   | 'reports'
   | 'scheduler'
-  | 'engine'
   | 'logs'
   | 'settings';
+
+export type RegistryKeyType = 'CLSID' | 'COM' | 'Interface' | 'TypeLib' | 'AppID';
+
+export interface RegistryKeyItem {
+  id: string;
+  keyPath: string;
+  clsid: string;
+  displayName: string;
+  keyType: RegistryKeyType;
+  architecture: '64-bit' | '32-bit';
+  provider: string;
+  missingTarget: string;
+  reason: string;
+  risk: RiskLevel;
+  detectedAt: string;
+  removed?: boolean;
+  removedAt?: string;
+}
 
 export interface DriverItem {
   id: string;
@@ -86,8 +104,14 @@ export interface UpdateHistoryEntry {
 export interface JunkCategory {
   id: string;
   name: string;
+  nameTr?: string;
   path: string;
   description: string;
+  descriptionTr?: string;
+  whatItRemoves?: string;
+  whatItRemovesTr?: string;
+  safeNote?: string;
+  safeNoteTr?: string;
   sizeMB: number;
   fileCount: number;
   risk: RiskLevel;
@@ -99,10 +123,14 @@ export interface JunkCategory {
 export interface OptimizationItem {
   id: string;
   name: string;
+  nameTr?: string;
   category: 'startup' | 'service' | 'cache' | 'power';
   impact: 'high' | 'medium' | 'low';
   memorySavedMB: number;
   description: string;
+  descriptionTr?: string;
+  benefitNote?: string;
+  benefitNoteTr?: string;
   enabled: boolean;
 }
 
@@ -222,7 +250,6 @@ declare global {
   interface Window {
     winsweepNative?: {
       isDesktop: boolean;
-      scanNative: () => Promise<{ ok: boolean; output?: string; error?: string }>;
       detectSystem: () => Promise<{
         ok: boolean;
         system?: {
@@ -238,6 +265,26 @@ declare global {
         error?: string;
       }>;
       removeNative: (infName: string, execute?: boolean) => Promise<{ ok: boolean; output?: string; error?: string }>;
+      scanRegistry: () => Promise<{
+        ok: boolean;
+        keys?: Array<{
+          keyPath: string;
+          clsid: string;
+          displayName: string;
+          keyType: RegistryKeyType;
+          architecture: '64-bit' | '32-bit';
+          provider: string;
+          missingTarget: string;
+        }>;
+        error?: string;
+      }>;
+      removeRegistry: (keyPaths: string[]) => Promise<{
+        ok: boolean;
+        removed: string[];
+        failed: Array<{ keyPath: string; error: string }>;
+        backupDir?: string;
+        error?: string;
+      }>;
       createRestorePoint?: (label: string) => Promise<{ ok: boolean; error?: string }>;
     };
   }

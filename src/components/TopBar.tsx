@@ -30,7 +30,7 @@ export function TopBar({
   onOpenMobileMenu,
 }: TopBarProps) {
   return (
-    <header className="h-16 sticky top-0 z-30 bg-white/90 dark:bg-slate-900/90 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 px-4 lg:px-6 flex items-center justify-between gap-4">
+    <header className="h-16 sticky top-0 z-30 theme-topbar-surface backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 px-4 lg:px-6 flex items-center justify-between gap-4 transition-colors duration-150">
       <div className="flex items-center gap-3 min-w-0">
         <button
           onClick={onOpenMobileMenu}

@@ -8,12 +8,6 @@
     "dist/**/*",
     "electron/**/*"
   ],
-  "extraResources": [
-    {
-      "from": "engine/build/Release/winsweep-engine.exe",
-      "to": "engine/winsweep-engine.exe"
-    }
-  ],
   "win": {
     "target": [
       {

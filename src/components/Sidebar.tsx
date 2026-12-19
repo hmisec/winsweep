@@ -6,7 +6,7 @@ import {
   ShieldCheck,
   FileBarChart2,
   CalendarClock,
-  TerminalSquare,
+  FileKey2,
   ScrollText,
   Settings,
   X,
@@ -19,6 +19,7 @@ interface SidebarProps {
   onSelectTab: (tab: NavTab) => void;
   language: LanguageCode;
   removableCount: number;
+  registryCount?: number;
   pendingUpdatesCount: number;
   pendingApprovalCount: number;
   mobileOpen: boolean;
@@ -29,12 +30,12 @@ interface SidebarProps {
 const NAV_ITEMS: { id: NavTab; icon: typeof LayoutDashboard }[] = [
   { id: 'dashboard', icon: LayoutDashboard },
   { id: 'drivers', icon: Cpu },
+  { id: 'registry', icon: FileKey2 },
   { id: 'updates', icon: ArrowDownToLine },
   { id: 'cleanup', icon: Trash2 },
   { id: 'backups', icon: ShieldCheck },
   { id: 'reports', icon: FileBarChart2 },
   { id: 'scheduler', icon: CalendarClock },
-  { id: 'engine', icon: TerminalSquare },
   { id: 'logs', icon: ScrollText },
   { id: 'settings', icon: Settings },
 ];
@@ -44,6 +45,7 @@ export function Sidebar({
   onSelectTab,
   language,
   removableCount,
+  registryCount = 0,
   pendingUpdatesCount,
   pendingApprovalCount,
   mobileOpen,
@@ -52,13 +54,14 @@ export function Sidebar({
 }: SidebarProps) {
   const getCount = (id: NavTab): number => {
     if (id === 'drivers') return removableCount;
+    if (id === 'registry') return registryCount;
     if (id === 'updates') return pendingUpdatesCount;
     if (id === 'scheduler') return pendingApprovalCount;
     return 0;
   };
 
   const navContent = (
-    <div className="flex flex-col h-full bg-white dark:bg-slate-900 border-e border-slate-200 dark:border-slate-800">
+    <div className="flex flex-col h-full theme-sidebar-surface border-e border-slate-200 dark:border-slate-800 transition-colors duration-150">
       <div className="h-16 px-5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-7 h-7 rounded-lg btn-accent flex items-center justify-center shrink-0">

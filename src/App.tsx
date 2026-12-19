@@ -22,6 +22,7 @@ import type {
   ActivityLog,
   AppNotification,
   NavTab,
+  RegistryKeyItem,
   SelectionPreset,
   AIRecommendation,
   SystemHardwareInfo,
@@ -41,7 +42,13 @@ import {
   buildUpdatesFromRealDrivers,
 } from './data/seedData';
 import { t, getLanguageMeta } from './data/i18n';
-import { parsePnputilOutput, parseSystemImport, detectBrowserGpu } from './data/cppEngine';
+import {
+  parsePnputilOutput,
+  parseSystemImport,
+  detectBrowserGpu,
+  parseRegistryImport,
+  generateRegistryRemovalReg,
+} from './utils/systemScanner';
 import { speakReminder, formatMB, formatDateTime } from './utils/speech';
 import { downloadTextFile } from './utils/export';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -51,12 +58,12 @@ import { ConfirmModal } from './components/ConfirmModal';
 import { WidgetOverlay } from './components/WidgetOverlay';
 import { DashboardView } from './components/views/DashboardView';
 import { DriversView } from './components/views/DriversView';
+import { RegistryCleanerView } from './components/views/RegistryCleanerView';
 import { UpdatesView } from './components/views/UpdatesView';
 import { CleanupView } from './components/views/CleanupView';
 import { BackupView } from './components/views/BackupView';
 import { ReportsView } from './components/views/ReportsView';
 import { SchedulerView } from './components/views/SchedulerView';
-import { CppEngineView } from './components/views/CppEngineView';
 import { LogsView } from './components/views/LogsView';
 import { SettingsView } from './components/views/SettingsView';
 
@@ -67,6 +74,7 @@ interface PersistedState {
   settings: AppSettings;
   systemInfo: SystemHardwareInfo;
   drivers: DriverItem[];
+  registryKeys: RegistryKeyItem[];
   updates: DriverUpdateItem[];
   updateHistory: UpdateHistoryEntry[];
   junkItems: JunkCategory[];
@@ -80,6 +88,24 @@ interface PersistedState {
   totalReclaimedMB: number;
 }
 
+function hydrateJunk(saved?: JunkCategory[]): JunkCategory[] {
+  if (!saved || saved.length === 0) return INITIAL_JUNK;
+  const byId = new Map(INITIAL_JUNK.map((item) => [item.id, item]));
+  return saved.map((item) => {
+    const template = byId.get(item.id);
+    return template ? { ...template, ...item, nameTr: template.nameTr, descriptionTr: template.descriptionTr, whatItRemoves: template.whatItRemoves, whatItRemovesTr: template.whatItRemovesTr, safeNote: template.safeNote, safeNoteTr: template.safeNoteTr } : item;
+  });
+}
+
+function hydrateOptimizations(saved?: OptimizationItem[]): OptimizationItem[] {
+  if (!saved || saved.length === 0) return INITIAL_OPTIMIZATIONS;
+  const byId = new Map(INITIAL_OPTIMIZATIONS.map((item) => [item.id, item]));
+  return saved.map((item) => {
+    const template = byId.get(item.id);
+    return template ? { ...template, ...item, nameTr: template.nameTr, descriptionTr: template.descriptionTr, benefitNote: template.benefitNote, benefitNoteTr: template.benefitNoteTr } : item;
+  });
+}
+
 function loadState(): PersistedState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -89,10 +115,11 @@ function loadState(): PersistedState {
         settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
         systemInfo: parsed.systemInfo ?? EMPTY_SYSTEM_INFO,
         drivers: parsed.drivers ?? INITIAL_DRIVERS,
+        registryKeys: parsed.registryKeys ?? [],
         updates: parsed.updates ?? INITIAL_UPDATES,
         updateHistory: parsed.updateHistory ?? INITIAL_UPDATE_HISTORY,
-        junkItems: parsed.junkItems ?? INITIAL_JUNK,
-        optimizations: parsed.optimizations ?? INITIAL_OPTIMIZATIONS,
+        junkItems: hydrateJunk(parsed.junkItems),
+        optimizations: hydrateOptimizations(parsed.optimizations),
         restorePoints: parsed.restorePoints ?? INITIAL_RESTORE_POINTS,
         schedules: parsed.schedules ?? INITIAL_SCHEDULES,
         logs: parsed.logs ?? INITIAL_LOGS,
@@ -109,6 +136,7 @@ function loadState(): PersistedState {
     settings: DEFAULT_SETTINGS,
     systemInfo: EMPTY_SYSTEM_INFO,
     drivers: INITIAL_DRIVERS,
+    registryKeys: [],
     updates: INITIAL_UPDATES,
     updateHistory: INITIAL_UPDATE_HISTORY,
     junkItems: INITIAL_JUNK,
@@ -144,6 +172,7 @@ function WinSweepApp() {
   const [settings, setSettings] = useState<AppSettings>(initial.settings);
   const [systemInfo, setSystemInfo] = useState<SystemHardwareInfo>(initial.systemInfo);
   const [drivers, setDrivers] = useState<DriverItem[]>(initial.drivers);
+  const [registryKeys, setRegistryKeys] = useState<RegistryKeyItem[]>(initial.registryKeys);
   const [updates, setUpdates] = useState<DriverUpdateItem[]>(initial.updates);
   const [updateHistory, setUpdateHistory] = useState<UpdateHistoryEntry[]>(initial.updateHistory);
   const [junkItems, setJunkItems] = useState<JunkCategory[]>(initial.junkItems);
@@ -158,6 +187,8 @@ function WinSweepApp() {
 
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [selectedDriverIds, setSelectedDriverIds] = useState<string[]>([]);
+  const [selectedRegistryIds, setSelectedRegistryIds] = useState<string[]>([]);
+  const [isScanningRegistry, setIsScanningRegistry] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
@@ -331,6 +362,7 @@ function WinSweepApp() {
         settings,
         systemInfo,
         drivers,
+        registryKeys,
         updates,
         updateHistory,
         junkItems,
@@ -351,6 +383,7 @@ function WinSweepApp() {
     settings,
     systemInfo,
     drivers,
+    registryKeys,
     updates,
     updateHistory,
     junkItems,
@@ -487,7 +520,7 @@ function WinSweepApp() {
       title: hasLocked ? t(settings.language, 'criticalWarningTitle') : 'Confirm Driver Removal',
       description: `Remove ${targets.length} driver package(s). ${
         isNativeDesktop
-          ? 'Executes native winsweep-engine.exe removal directly on Windows 11.'
+          ? 'Executes native Windows pnputil.exe /delete-driver removal directly on Windows 11.'
           : 'Updates your plan and lets you export the exact elevated .ps1 removal script.'
       }`,
       details: targets.map((d) => `${d.infName} · ${d.originalName} (${d.provider})`),
@@ -511,6 +544,155 @@ function WinSweepApp() {
         setTotalReclaimedMB((m) => m + freed);
         addLog('removal', hasLocked ? 'warning' : 'success', `Removed ${targets.length} driver(s)`, targets.map((d) => d.infName).join(', '));
         showToast(`Processed removal for ${targets.length} driver(s).`, 'success');
+        setConfirmState(null);
+      },
+    });
+  };
+
+  const activeRegistryKeys = useMemo(() => registryKeys.filter((k) => !k.removed), [registryKeys]);
+
+  const handleScanRegistry = async () => {
+    setIsScanningRegistry(true);
+    try {
+      if (window.winsweepNative?.scanRegistry) {
+        const res = await window.winsweepNative.scanRegistry();
+        if (res.ok && Array.isArray(res.keys)) {
+          const now = new Date().toISOString();
+          const mapped: RegistryKeyItem[] = res.keys.map((k, idx) => ({
+            id: `reg-live-${idx}-${k.clsid.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8)}`,
+            keyPath: k.keyPath,
+            clsid: k.clsid,
+            displayName: k.displayName || `Orphaned ${k.clsid}`,
+            keyType: k.keyType || 'COM',
+            architecture: k.architecture || '64-bit',
+            provider: k.provider || 'Third-Party Driver',
+            missingTarget: k.missingTarget,
+            reason: 'Target DLL/EXE referenced by this COM/CLSID key no longer exists on disk.',
+            risk: k.missingTarget.toLowerCase().includes('system32\\drivers') ? 'medium' : 'low',
+            detectedAt: now,
+            removed: false,
+          }));
+          setRegistryKeys(mapped);
+          setSelectedRegistryIds([]);
+          addLog('scan', 'success', 'Registry CLSID/COM scan completed', `Found ${mapped.length} orphaned driver registry key(s).`);
+          showToast(
+            settings.language === 'tr'
+              ? `${mapped.length} yetim CLSID/COM kayıt anahtarı bulundu.`
+              : `Found ${mapped.length} orphaned CLSID/COM registry key(s).`,
+            'success'
+          );
+        } else {
+          showToast(res.error || 'Registry scan failed.', 'warning');
+        }
+      } else {
+        showToast(
+          settings.language === 'tr'
+            ? 'Tarayıcıda Kayıt Defteri okunamaz. Masaüstü .exe kullanın veya winsweep-registry.json / .reg içe aktarın.'
+            : 'Browsers cannot scan the Windows Registry directly. Run inside the Windows .exe or import winsweep-registry.json / .reg.',
+          'info'
+        );
+      }
+    } finally {
+      setIsScanningRegistry(false);
+    }
+  };
+
+  const handleImportRegistry = (rawText: string) => {
+    const imported = parseRegistryImport(rawText);
+    if (imported.length === 0) {
+      showToast(
+        settings.language === 'tr'
+          ? 'Geçerli HKLM CLSID/COM/TypeLib/AppID kaydı bulunamadı.'
+          : 'No valid HKLM CLSID/COM/TypeLib/AppID entries found.',
+        'warning'
+      );
+      return;
+    }
+    setRegistryKeys(imported);
+    setSelectedRegistryIds([]);
+    addLog('scan', 'success', 'Imported orphaned registry report', `Loaded ${imported.length} CLSID/COM key(s).`);
+    showToast(
+      settings.language === 'tr'
+        ? `${imported.length} yetim kayıt defteri anahtarı yüklendi.`
+        : `Loaded ${imported.length} registry key(s).`,
+      'success'
+    );
+  };
+
+  const handleRequestRemoveRegistry = (ids: string[]) => {
+    const targets = activeRegistryKeys.filter((k) => ids.includes(k.id));
+    if (targets.length === 0) return;
+    const isTr = settings.language === 'tr';
+
+    setConfirmState({
+      title: isTr ? 'Yetim Kayıt Defteri Anahtarlarını Sil' : 'Remove Orphaned Registry Keys',
+      description: isNativeDesktop
+        ? isTr
+          ? `${targets.length} yetim CLSID/COM anahtarı silinecek. İşlem öncesi her anahtar reg.exe export ile Masaüstü yedek klasörüne kaydedilir.`
+          : `Remove ${targets.length} orphaned CLSID/COM key(s). Each key is automatically exported to a .reg backup folder before deletion.`
+        : isTr
+        ? `${targets.length} yetim CLSID/COM anahtarı temizleme listenizden kaldırılacak ve otomatik .reg kaldırma dosyası indirilecek.`
+        : `Mark ${targets.length} orphaned CLSID/COM key(s) as cleaned and download a safe .reg removal file.`,
+      details: targets.map((k) => `${k.keyPath} · ${k.provider}`),
+      severity: 'warning',
+      requireAcknowledge: true,
+      confirmLabel: isTr ? `${targets.length} Anahtarı Güvenle Sil` : `Remove ${targets.length} Key(s)`,
+      action: async () => {
+        if (settings.autoBackupEnabled && settings.autoRestoreBeforeDelete) {
+          await createRestorePointInternal(`Pre-Registry Cleanup (${targets.length} keys)`, 'pre_removal');
+        }
+        if (window.winsweepNative?.removeRegistry) {
+          const res = await window.winsweepNative.removeRegistry(targets.map((k) => k.keyPath));
+          if (!res.ok) {
+            showToast(res.error || 'Registry removal failed (run as Administrator).', 'warning');
+            setConfirmState(null);
+            return;
+          }
+          const removedPaths = new Set((res.removed || []).map((p) => p.toLowerCase()));
+          const now = new Date().toISOString();
+          setRegistryKeys((prev) =>
+            prev.map((k) =>
+              removedPaths.has(k.keyPath.toLowerCase()) ? { ...k, removed: true, removedAt: now } : k
+            )
+          );
+          setSelectedRegistryIds([]);
+          addLog(
+            'removal',
+            res.failed?.length ? 'warning' : 'success',
+            `Removed ${removedPaths.size} orphaned CLSID/COM key(s)`,
+            res.backupDir ? `Backed up to ${res.backupDir}` : targets.map((k) => k.clsid).join(', ')
+          );
+          showToast(
+            isTr
+              ? `${removedPaths.size} anahtar yedeklenerek silindi.`
+              : `Backed up and removed ${removedPaths.size} key(s).`,
+            'success'
+          );
+        } else {
+          downloadTextFile(
+            'winsweep-remove-orphaned-com.reg',
+            generateRegistryRemovalReg(targets),
+            'text/plain'
+          );
+          const removedSet = new Set(targets.map((k) => k.id));
+          const now = new Date().toISOString();
+          setRegistryKeys((prev) =>
+            prev.map((k) => (removedSet.has(k.id) ? { ...k, removed: true, removedAt: now } : k))
+          );
+          setSelectedRegistryIds((prev) => prev.filter((id) => !removedSet.has(id)));
+          addLog(
+            'removal',
+            'success',
+            `Prepared .reg removal for ${targets.length} CLSID/COM key(s)`,
+            targets.map((k) => k.clsid).join(', ')
+          );
+          showToast(
+            isTr
+              ? `${targets.length} anahtar için .reg dosyası indirildi.`
+              : `Downloaded .reg removal file for ${targets.length} key(s).`,
+            'success'
+          );
+        }
         setConfirmState(null);
       },
     });
@@ -652,12 +834,13 @@ function WinSweepApp() {
     : t(settings.language, 'localOnly');
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen flex bg-transparent text-slate-900 dark:text-slate-100">
       <Sidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         language={settings.language}
         removableCount={removableDrivers.length}
+        registryCount={activeRegistryKeys.length}
         pendingUpdatesCount={pendingUpdatesCount}
         pendingApprovalCount={pendingSchedules.length}
         mobileOpen={mobileMenuOpen}
@@ -834,11 +1017,22 @@ function WinSweepApp() {
             />
           )}
 
-          {activeTab === 'engine' && (
-            <CppEngineView
+          {activeTab === 'registry' && (
+            <RegistryCleanerView
               language={settings.language}
-              drivers={drivers}
-              autoRestoreBeforeDelete={settings.autoRestoreBeforeDelete}
+              registryKeys={registryKeys}
+              selectedIds={selectedRegistryIds}
+              isNativeDesktop={isNativeDesktop}
+              isScanning={isScanningRegistry}
+              onScanRegistry={handleScanRegistry}
+              onImportRegistry={handleImportRegistry}
+              onToggleSelect={(id) =>
+                setSelectedRegistryIds((prev) =>
+                  prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+                )
+              }
+              onSelectAll={setSelectedRegistryIds}
+              onRequestRemove={handleRequestRemoveRegistry}
             />
           )}
 

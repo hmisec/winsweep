@@ -2,7 +2,7 @@
   "name": "winsweep-driver-studio",
   "private": true,
   "version": "1.0.0",
-  "description": "Windows 11 DriverStore cleaner, native C++20 engine, and system maintenance studio.",
+  "description": "Windows 11 DriverStore cleaner, CLSID/COM registry cleaner, update manager, and system maintenance studio.",
   "author": "WinSweep Driver Studio",
   "main": "electron/main.cjs",
   "type": "module",

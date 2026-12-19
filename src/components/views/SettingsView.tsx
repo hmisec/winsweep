@@ -14,12 +14,20 @@ interface SettingsViewProps {
   onSyncNow: () => void;
 }
 
-const THEMES: { id: ThemePreset; name: string; swatch: string }[] = [
-  { id: 'fluent', name: 'Fluent Slate', swatch: '#0067c0' },
-  { id: 'graphite', name: 'Graphite', swatch: '#334155' },
-  { id: 'sage', name: 'Forest Sage', swatch: '#0f766e' },
-  { id: 'copper', name: 'Amber Copper', swatch: '#b45309' },
-  { id: 'nordic', name: 'Nordic Frost', swatch: '#0369a1' },
+const THEMES: {
+  id: ThemePreset;
+  name: string;
+  swatch: string;
+  lightCanvas: string;
+  lightSurface: string;
+  darkCanvas: string;
+  darkSurface: string;
+}[] = [
+  { id: 'fluent', name: 'Fluent Slate', swatch: '#0067c0', lightCanvas: '#eef3f9', lightSurface: '#ffffff', darkCanvas: '#090f18', darkSurface: '#101927' },
+  { id: 'graphite', name: 'Graphite', swatch: '#27272a', lightCanvas: '#ececef', lightSurface: '#f8f8f9', darkCanvas: '#0a0a0c', darkSurface: '#151518' },
+  { id: 'sage', name: 'Forest Sage', swatch: '#0f766e', lightCanvas: '#e5efe9', lightSurface: '#f5fbf7', darkCanvas: '#081310', darkSurface: '#10221d' },
+  { id: 'copper', name: 'Amber Copper', swatch: '#b45309', lightCanvas: '#f4ebe0', lightSurface: '#fdf8f2', darkCanvas: '#140d07', darkSurface: '#21160d' },
+  { id: 'nordic', name: 'Nordic Frost', swatch: '#0369a1', lightCanvas: '#e1eff8', lightSurface: '#f3f9fd', darkCanvas: '#06131d', darkSurface: '#0d2233' },
 ];
 
 const WIDGET_LABELS: Record<WidgetConfig['id'], string> = {
@@ -147,25 +155,57 @@ export function SettingsView({
           <div className="text-sm font-medium text-slate-800 dark:text-slate-200">
             {t(lang, 'themePalette')}
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
             {THEMES.map((theme) => {
               const active = settings.theme === theme.id;
+              const canvasColor = settings.darkMode ? theme.darkCanvas : theme.lightCanvas;
+              const surfaceColor = settings.darkMode ? theme.darkSurface : theme.lightSurface;
               return (
                 <button
                   key={theme.id}
                   onClick={() => onUpdateSettings({ theme: theme.id })}
-                  className={`p-3 rounded-lg border text-start transition-colors ${
+                  className={`p-2.5 rounded-xl border text-start transition-all ${
                     active
-                      ? 'border-accent bg-accent-soft'
-                      : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      ? 'border-accent bg-accent-soft scale-[1.01]'
+                      : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/70'
                   }`}
                 >
                   <div
-                    className="w-6 h-6 rounded-md mb-2"
-                    style={{ backgroundColor: theme.swatch }}
-                  />
-                  <div className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
-                    {theme.name}
+                    className="h-14 rounded-lg mb-2.5 overflow-hidden flex border border-black/10 dark:border-white/10 shadow-sm"
+                    style={{ backgroundColor: canvasColor }}
+                    aria-hidden="true"
+                  >
+                    <div
+                      className="w-1/4 h-full border-e border-black/10 dark:border-white/10 flex flex-col gap-1 p-1.5"
+                      style={{ backgroundColor: surfaceColor }}
+                    >
+                      <div className="h-1.5 w-full rounded-full opacity-75" style={{ backgroundColor: theme.swatch }} />
+                      <div className="h-1 w-3/4 rounded-full bg-current opacity-20" />
+                      <div className="h-1 w-2/3 rounded-full bg-current opacity-15" />
+                    </div>
+                    <div className="flex-1 flex flex-col">
+                      <div
+                        className="h-3.5 border-b border-black/10 dark:border-white/10 flex items-center justify-end px-1.5"
+                        style={{ backgroundColor: surfaceColor }}
+                      >
+                        <div className="h-1.5 w-4 rounded-full" style={{ backgroundColor: theme.swatch }} />
+                      </div>
+                      <div className="flex-1 p-1.5 flex flex-col gap-1">
+                        <div
+                          className="flex-1 rounded border border-black/5 dark:border-white/10"
+                          style={{ backgroundColor: surfaceColor }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      {theme.name}
+                    </span>
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: theme.swatch }}
+                    />
                   </div>
                 </button>
               );
