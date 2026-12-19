@@ -194,6 +194,17 @@ export interface AppSettings {
   widgetDockOpen: boolean;
 }
 
+export interface SystemHardwareInfo {
+  detected: boolean;
+  source: 'native_exe' | 'ps_import' | 'pnputil_txt' | 'browser_gpu' | 'sample';
+  osName: string;
+  osBuild: string;
+  cpu: string;
+  motherboard: string;
+  gpus: { name: string; driverVersion: string; vendor: string }[];
+  detectedAt: string;
+}
+
 export interface WorkspaceSnapshot {
   settings: AppSettings;
   lastScanAt: string;
@@ -205,4 +216,29 @@ export interface WorkspaceSnapshot {
   updateHistory: UpdateHistoryEntry[];
   activityLogs: ActivityLog[];
   updatedAt?: string;
+}
+
+declare global {
+  interface Window {
+    winsweepNative?: {
+      isDesktop: boolean;
+      scanNative: () => Promise<{ ok: boolean; output?: string; error?: string }>;
+      detectSystem: () => Promise<{
+        ok: boolean;
+        system?: {
+          osName: string;
+          osBuild: string;
+          cpu: string;
+          motherboard: string;
+          gpus: { name: string; driverVersion: string; vendor: string }[];
+          pnputilText: string;
+          boundInfs?: string[];
+          junkSizes?: Record<string, { sizeMB: number; fileCount: number }>;
+        };
+        error?: string;
+      }>;
+      removeNative: (infName: string, execute?: boolean) => Promise<{ ok: boolean; output?: string; error?: string }>;
+      createRestorePoint?: (label: string) => Promise<{ ok: boolean; error?: string }>;
+    };
+  }
 }

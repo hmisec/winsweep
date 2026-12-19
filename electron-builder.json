@@ -25,12 +25,14 @@
         "arch": ["x64"]
       }
     ],
-    "artifactName": "${productName}-${version}-${arch}.${ext}"
+    "signAndEditExecutable": false
   },
+  "forceCodeSigning": false,
   "nsis": {
     "oneClick": false,
     "allowToChangeInstallationDirectory": true,
-    "createDesktopShortcut": true
+    "createDesktopShortcut": true,
+    "artifactName": "WinSweep-Driver-Studio-Setup.exe"
   },
   "portable": {
     "artifactName": "WinSweep-Driver-Studio-Portable.exe"

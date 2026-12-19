@@ -9,9 +9,16 @@ on:
 permissions:
   contents: write
 
+env:
+  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
 jobs:
   build-windows:
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -22,7 +29,7 @@ jobs:
           node-version: 22
 
       - name: Install web dependencies
-        run: npm install
+        run: npm install --legacy-peer-deps
 
       - name: Build frontend bundle for desktop (.exe)
         run: npx vite build --base=./
@@ -31,25 +38,34 @@ jobs:
         run: |
           cmake -S engine -B engine/build -A x64
           cmake --build engine/build --config Release
+          if (-not (Test-Path "engine/build/Release/winsweep-engine.exe")) {
+            throw "winsweep-engine.exe was not generated."
+          }
+          Get-Item "engine/build/Release/winsweep-engine.exe" | Select-Object Name, Length
 
       - name: Install Electron & electron-builder
-        run: npm install --no-save electron electron-builder
+        run: npm install --no-save --legacy-peer-deps electron@35 electron-builder@26
 
       - name: Package Windows Installer & Portable .exe
-        run: npx electron-builder --config electron-builder.json --win --x64 --publish never
+        run: |
+          $electronVersion = node -p "require('./node_modules/electron/package.json').version"
+          Write-Host "Using Electron version: $electronVersion"
+          npx electron-builder --config electron-builder.json --win --x64 --publish never "-c.electronVersion=$electronVersion"
+          Get-ChildItem -Path release -Filter "*.exe" | Select-Object Name, Length
 
       - name: Upload standalone C++ engine artifact
         uses: actions/upload-artifact@v4
         with:
           name: winsweep-engine-exe
           path: engine/build/Release/winsweep-engine.exe
+          if-no-files-found: error
 
       - name: Upload Windows App Installer & Portable .exe artifacts
         uses: actions/upload-artifact@v4
         with:
           name: WinSweep-Driver-Studio-Windows-EXE
-          path: |
-            release/*.exe
+          path: release/*.exe
+          if-no-files-found: error
 
       - name: Publish GitHub Release on version tag
         if: startsWith(github.ref, 'refs/tags/v')

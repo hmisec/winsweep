@@ -24,11 +24,11 @@ import type {
   NavTab,
   SelectionPreset,
   AIRecommendation,
-  LanguageCode,
-  ThemePreset,
+  SystemHardwareInfo,
 } from './types/app';
 import {
   DEFAULT_SETTINGS,
+  EMPTY_SYSTEM_INFO,
   INITIAL_DRIVERS,
   INITIAL_UPDATES,
   INITIAL_UPDATE_HISTORY,
@@ -38,9 +38,10 @@ import {
   INITIAL_SCHEDULES,
   INITIAL_LOGS,
   INITIAL_NOTIFICATIONS,
+  buildUpdatesFromRealDrivers,
 } from './data/seedData';
 import { t, getLanguageMeta } from './data/i18n';
-import { parsePnputilOutput } from './data/cppEngine';
+import { parsePnputilOutput, parseSystemImport, detectBrowserGpu } from './data/cppEngine';
 import { speakReminder, formatMB, formatDateTime } from './utils/speech';
 import { downloadTextFile } from './utils/export';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -59,10 +60,12 @@ import { CppEngineView } from './components/views/CppEngineView';
 import { LogsView } from './components/views/LogsView';
 import { SettingsView } from './components/views/SettingsView';
 
-const STORAGE_KEY = 'winsweep_studio_state_v1';
+// Bumped to v2 to clear old sample NVIDIA data from localStorage
+const STORAGE_KEY = 'winsweep_studio_state_v2';
 
 interface PersistedState {
   settings: AppSettings;
+  systemInfo: SystemHardwareInfo;
   drivers: DriverItem[];
   updates: DriverUpdateItem[];
   updateHistory: UpdateHistoryEntry[];
@@ -84,6 +87,7 @@ function loadState(): PersistedState {
       const parsed = JSON.parse(raw) as Partial<PersistedState>;
       return {
         settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
+        systemInfo: parsed.systemInfo ?? EMPTY_SYSTEM_INFO,
         drivers: parsed.drivers ?? INITIAL_DRIVERS,
         updates: parsed.updates ?? INITIAL_UPDATES,
         updateHistory: parsed.updateHistory ?? INITIAL_UPDATE_HISTORY,
@@ -94,15 +98,16 @@ function loadState(): PersistedState {
         logs: parsed.logs ?? INITIAL_LOGS,
         notifications: parsed.notifications ?? INITIAL_NOTIFICATIONS,
         lastScanAt: parsed.lastScanAt ?? new Date().toISOString(),
-        scanCount: parsed.scanCount ?? 1,
+        scanCount: parsed.scanCount ?? 0,
         totalReclaimedMB: parsed.totalReclaimedMB ?? 0,
       };
     }
   } catch {
-    // Corrupted local storage falls back cleanly to initial state
+    // Fallback to clean empty state
   }
   return {
     settings: DEFAULT_SETTINGS,
+    systemInfo: EMPTY_SYSTEM_INFO,
     drivers: INITIAL_DRIVERS,
     updates: INITIAL_UPDATES,
     updateHistory: INITIAL_UPDATE_HISTORY,
@@ -113,7 +118,7 @@ function loadState(): PersistedState {
     logs: INITIAL_LOGS,
     notifications: INITIAL_NOTIFICATIONS,
     lastScanAt: new Date().toISOString(),
-    scanCount: 1,
+    scanCount: 0,
     totalReclaimedMB: 0,
   };
 }
@@ -134,7 +139,10 @@ interface PendingConfirm {
 
 function WinSweepApp() {
   const initial = useMemo(() => loadState(), []);
+  const isNativeDesktop = typeof window !== 'undefined' && Boolean(window.winsweepNative?.isDesktop);
+
   const [settings, setSettings] = useState<AppSettings>(initial.settings);
+  const [systemInfo, setSystemInfo] = useState<SystemHardwareInfo>(initial.systemInfo);
   const [drivers, setDrivers] = useState<DriverItem[]>(initial.drivers);
   const [updates, setUpdates] = useState<DriverUpdateItem[]>(initial.updates);
   const [updateHistory, setUpdateHistory] = useState<UpdateHistoryEntry[]>(initial.updateHistory);
@@ -149,9 +157,7 @@ function WinSweepApp() {
   const [totalReclaimedMB, setTotalReclaimedMB] = useState<number>(initial.totalReclaimedMB);
 
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
-  const [selectedDriverIds, setSelectedDriverIds] = useState<string[]>(() =>
-    initial.drivers.filter((d) => !d.removed && d.status === 'orphaned' && d.risk === 'low').map((d) => d.id)
-  );
+  const [selectedDriverIds, setSelectedDriverIds] = useState<string[]>([]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
@@ -170,7 +176,7 @@ function WinSweepApp() {
     setToast({ message, type });
     setTimeout(() => {
       setToast((prev) => (prev?.message === message ? null : prev));
-    }, 3600);
+    }, 3800);
   }, []);
 
   const addLog = useCallback(
@@ -213,7 +219,6 @@ function WinSweepApp() {
       if (settings.voiceRemindersEnabled) {
         speakReminder(`${title}. ${message}`, settings.language, settings.voiceRate);
       }
-
       if (
         settings.browserNotificationsEnabled &&
         typeof Notification !== 'undefined' &&
@@ -222,18 +227,109 @@ function WinSweepApp() {
         try {
           new Notification(title, { body: message });
         } catch {
-          // Ignore sandboxed notification restrictions
+          // Restricted context
         }
       }
     },
     [settings]
   );
 
-  // Persist locally for offline-first support
+  // Real hardware detection on mount (native CIM inside .exe, WebGL GPU inside browser)
+  const runNativeOrBrowserScan = useCallback(
+    async (silent = false) => {
+      setIsScanning(true);
+      try {
+        if (window.winsweepNative?.detectSystem) {
+          const res = await window.winsweepNative.detectSystem();
+          if (res.ok && res.system) {
+            const sys = res.system;
+            const info: SystemHardwareInfo = {
+              detected: true,
+              source: 'native_exe',
+              osName: sys.osName || 'Windows 11',
+              osBuild: sys.osBuild || '',
+              cpu: sys.cpu || 'Unknown CPU',
+              motherboard: sys.motherboard || 'Unknown',
+              gpus: sys.gpus || [],
+              detectedAt: new Date().toISOString(),
+            };
+            const realDrivers = parsePnputilOutput(sys.pnputilText || '', sys.boundInfs || []);
+            const realUpdates = buildUpdatesFromRealDrivers(realDrivers, info);
+            setSystemInfo(info);
+            setDrivers(realDrivers);
+            setUpdates(realUpdates);
+            setSelectedDriverIds([]);
+            if (sys.junkSizes) {
+              setJunkItems((prev) =>
+                prev.map((j) => {
+                  const stat = sys.junkSizes?.[j.id];
+                  return stat ? { ...j, sizeMB: stat.sizeMB, fileCount: stat.fileCount, cleaned: false } : j;
+                })
+              );
+            }
+            setLastScanAt(info.detectedAt);
+            setScanCount((c) => c + 1);
+            addLog(
+              'scan',
+              'success',
+              'Native Windows 11 scan completed',
+              `Detected ${info.gpus.map((g) => g.name).join(', ') || info.cpu} and ${realDrivers.length} DriverStore OEM packages.`
+            );
+            if (!silent) showToast(`Detected ${realDrivers.length} real driver packages.`, 'success');
+          } else if (!silent) {
+            showToast(res.error || 'Native scan failed.', 'warning');
+          }
+        } else {
+          // Regular browser: detect real GPU via WebGL so AMD users see AMD immediately
+          const gpu = detectBrowserGpu();
+          if (gpu) {
+            const info: SystemHardwareInfo = {
+              detected: true,
+              source: 'browser_gpu',
+              osName: 'Windows 11 (Browser Preview)',
+              osBuild: 'Upload winsweep-system.json for full INF list',
+              cpu: 'Detected in Desktop .exe or PowerShell import',
+              motherboard: 'Unknown',
+              gpus: [{ name: gpu.name, driverVersion: 'Use .exe / import for version', vendor: gpu.vendor }],
+              detectedAt: new Date().toISOString(),
+            };
+            setSystemInfo((prev) => (prev.source === 'ps_import' || prev.source === 'pnputil_txt' ? prev : info));
+            setUpdates((prev) => (prev.length === 0 ? buildUpdatesFromRealDrivers(drivers, info) : prev));
+            if (!silent) {
+              showToast(`Detected GPU: ${gpu.name}. Import winsweep-system.json for full driver list.`, 'info');
+            }
+          } else if (!silent) {
+            showToast('Import winsweep-system.json or run inside the Windows 11 .exe to scan real drivers.', 'info');
+          }
+          setLastScanAt(new Date().toISOString());
+          setScanCount((c) => c + 1);
+        }
+      } finally {
+        setIsScanning(false);
+      }
+    },
+    [addLog, drivers, showToast]
+  );
+
+  // Auto-detect on initial load (never loads fake NVIDIA data)
+  useEffect(() => {
+    try {
+      localStorage.removeItem('winsweep_studio_state_v1');
+    } catch {
+      // Ignore
+    }
+    if (!systemInfo.detected) {
+      runNativeOrBrowserScan(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Offline-first persistence
   useEffect(() => {
     try {
       const payload: PersistedState = {
         settings,
+        systemInfo,
         drivers,
         updates,
         updateHistory,
@@ -249,10 +345,11 @@ function WinSweepApp() {
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
-      // Ignore quota issues in restricted browsers
+      // Ignore storage quota errors
     }
   }, [
     settings,
+    systemInfo,
     drivers,
     updates,
     updateHistory,
@@ -267,7 +364,6 @@ function WinSweepApp() {
     totalReclaimedMB,
   ]);
 
-  // Apply theme, dark mode, language direction
   useEffect(() => {
     const html = document.documentElement;
     html.classList.toggle('dark', settings.darkMode);
@@ -277,17 +373,15 @@ function WinSweepApp() {
     html.setAttribute('dir', meta.dir ?? 'ltr');
   }, [settings.darkMode, settings.theme, settings.language]);
 
-  // Firebase connection test + auth listener
   useEffect(() => {
     testConnection();
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       if (nextUser) {
         try {
-          const backups = await listCloudBackups();
-          setCloudBackups(backups);
+          setCloudBackups(await listCloudBackups());
         } catch {
-          // Cloud list may wait until user enables sync or rules finish deploying
+          // Wait for explicit sync
         }
       } else {
         setCloudBackups([]);
@@ -298,279 +392,194 @@ function WinSweepApp() {
 
   const updateSettings = (partial: Partial<AppSettings>) => {
     setSettings((prev) => ({ ...prev, ...partial }));
-    if (partial.language) {
-      addLog('system', 'info', 'Language changed', `Interface switched to ${partial.language.toUpperCase()}.`);
-    }
-    if (partial.theme) {
-      addLog('system', 'info', 'Theme updated', `Color theme changed to ${partial.theme}.`);
-    }
   };
 
   const liveDrivers = useMemo(() => drivers.filter((d) => !d.removed), [drivers]);
-  const removableDrivers = useMemo(() => liveDrivers.filter((d) => d.risk !== 'high'), [liveDrivers]);
+  const removableDrivers = useMemo(() => liveDrivers.filter((d) => d.risk !== 'high' && d.status !== 'active'), [liveDrivers]);
   const lockedDrivers = useMemo(() => liveDrivers.filter((d) => d.locked && d.risk !== 'high'), [liveDrivers]);
-  const reclaimableDriverMB = useMemo(
-    () => liveDrivers.filter((d) => d.status !== 'active').reduce((s, d) => s + d.sizeMB, 0),
-    [liveDrivers]
-  );
-  const reclaimableJunkMB = useMemo(
-    () => junkItems.filter((j) => !j.cleaned).reduce((s, j) => s + j.sizeMB, 0),
-    [junkItems]
-  );
-  const memorySavableMB = useMemo(
-    () => optimizations.filter((o) => !o.enabled).reduce((s, o) => s + o.memorySavedMB, 0),
-    [optimizations]
-  );
+  const reclaimableDriverMB = useMemo(() => removableDrivers.reduce((s, d) => s + d.sizeMB, 0), [removableDrivers]);
+  const reclaimableJunkMB = useMemo(() => junkItems.filter((j) => !j.cleaned).reduce((s, j) => s + j.sizeMB, 0), [junkItems]);
+  const memorySavableMB = useMemo(() => optimizations.filter((o) => !o.enabled).reduce((s, o) => s + o.memorySavedMB, 0), [optimizations]);
   const pendingSchedules = useMemo(() => schedules.filter((s) => s.pendingApproval && s.enabled), [schedules]);
   const unreadNotifications = useMemo(() => notifications.filter((n) => !n.read), [notifications]);
-  const pendingUpdatesCount = useMemo(
-    () => updates.filter((u) => u.status === 'available' || u.status === 'missing').length,
-    [updates]
-  );
+  const pendingUpdatesCount = useMemo(() => updates.filter((u) => u.status === 'available' || u.status === 'missing').length, [updates]);
 
-  const createRestorePointInternal = (label: string, type: RestorePoint['type']) => {
+  const createRestorePointInternal = async (label: string, type: RestorePoint['type']) => {
+    if (window.winsweepNative?.createRestorePoint) {
+      const res = await window.winsweepNative.createRestorePoint(label);
+      if (!res.ok) {
+        showToast(res.error || 'Could not create Windows Restore Point (run as Admin).', 'warning');
+      }
+    }
     const rp: RestorePoint = {
       id: uid('rp'),
       label,
       type,
       createdAt: new Date().toISOString(),
-      sizeMB: Math.round(1450 + liveDrivers.length * 32),
+      sizeMB: 0,
       driverCount: liveDrivers.length,
-      windowsBuild: 'Windows 11 24H2 (26100.2605)',
+      windowsBuild: systemInfo.osBuild || 'Windows 11',
       source: 'local',
     };
     setRestorePoints((prev) => [rp, ...prev]);
-    addLog('backup', 'success', 'Restore point created', `${label} (${formatMB(rp.sizeMB)}).`);
-    pushNotification('backup', 'Restore point created', label, 'backups');
-    return rp;
+    addLog('backup', 'success', 'Restore point recorded', label);
+    pushNotification('backup', 'Restore point recorded', label, 'backups');
   };
 
-  const handleRunScan = () => {
-    setIsScanning(true);
-    setTimeout(() => {
-      const now = new Date().toISOString();
-      setLastScanAt(now);
-      setScanCount((c) => c + 1);
-      setIsScanning(false);
-      addLog(
-        'scan',
-        'success',
-        'DriverStore scan completed',
-        `Found ${removableDrivers.length} removable packages (${lockedDrivers.length} locked) and ${formatMB(reclaimableJunkMB)} of junk files.`
-      );
-      showToast(`Scan finished: ${removableDrivers.length} removable driver(s) detected.`, 'success');
-      if (settings.voiceRemindersEnabled) {
-        speakReminder(
-          `Scan complete. ${removableDrivers.length} removable drivers found.`,
-          settings.language,
-          settings.voiceRate
-        );
-      }
-    }, 650);
+  const handleImportFile = (rawText: string) => {
+    const { drivers: parsedDrivers, systemInfo: parsedSys } = parseSystemImport(rawText);
+    if (parsedDrivers.length === 0 && !parsedSys) {
+      showToast('No valid winsweep-system.json or pnputil oemXX.inf entries found.', 'warning');
+      return;
+    }
+    const nextInfo: SystemHardwareInfo = parsedSys
+      ? {
+          detected: true,
+          source: 'ps_import',
+          osName: parsedSys.osName || 'Windows 11',
+          osBuild: parsedSys.osBuild || '',
+          cpu: parsedSys.cpu || 'Unknown CPU',
+          motherboard: parsedSys.motherboard || 'Unknown',
+          gpus: parsedSys.gpus || [],
+          detectedAt: new Date().toISOString(),
+        }
+      : {
+          ...systemInfo,
+          detected: true,
+          source: 'pnputil_txt',
+          detectedAt: new Date().toISOString(),
+        };
+
+    setSystemInfo(nextInfo);
+    setDrivers(parsedDrivers);
+    setUpdates(buildUpdatesFromRealDrivers(parsedDrivers, nextInfo));
+    setSelectedDriverIds([]);
+    setLastScanAt(nextInfo.detectedAt);
+    setScanCount((c) => c + 1);
+    addLog(
+      'scan',
+      'success',
+      'Imported real Windows 11 system report',
+      `Loaded ${parsedDrivers.length} drivers${nextInfo.gpus.length ? ` · GPU: ${nextInfo.gpus.map((g) => g.name).join(', ')}` : ''}.`
+    );
+    showToast(`Loaded ${parsedDrivers.length} real drivers from your PC.`, 'success');
   };
 
   const handleApplyPreset = (preset: SelectionPreset) => {
     let ids: string[] = [];
     if (preset === 'minimum') {
-      ids = liveDrivers
-        .filter((d) => d.status === 'orphaned' && d.risk === 'low' && !d.locked)
-        .map((d) => d.id);
+      ids = liveDrivers.filter((d) => d.status === 'orphaned' && d.risk === 'low' && !d.locked).map((d) => d.id);
     } else if (preset === 'recommended') {
-      ids = liveDrivers
-        .filter((d) => (d.status === 'orphaned' || d.status === 'superseded') && d.risk === 'low')
-        .map((d) => d.id);
+      ids = liveDrivers.filter((d) => (d.status === 'orphaned' || d.status === 'superseded') && d.risk === 'low').map((d) => d.id);
     } else {
-      ids = liveDrivers
-        .filter((d) => d.status !== 'active' && d.risk !== 'high')
-        .map((d) => d.id);
+      ids = liveDrivers.filter((d) => d.status !== 'active' && d.risk !== 'high').map((d) => d.id);
     }
     setSelectedDriverIds(ids);
     showToast(`Applied ${preset} preset (${ids.length} selected).`, 'info');
   };
 
-  const handleToggleSelectDriver = (id: string) => {
-    setSelectedDriverIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
-  };
-
   const handleRequestRemoveDrivers = (ids: string[]) => {
-    const targets = liveDrivers.filter((d) => ids.includes(d.id) && d.risk !== 'high');
+    const targets = liveDrivers.filter((d) => ids.includes(d.id) && d.risk !== 'high' && d.status !== 'active');
     if (targets.length === 0) return;
     const hasLocked = targets.some((d) => d.locked);
-    const totalMB = targets.reduce((s, d) => s + d.sizeMB, 0);
 
     setConfirmState({
       title: hasLocked ? t(settings.language, 'criticalWarningTitle') : 'Confirm Driver Removal',
-      description: `Remove ${targets.length} driver package(s) (${formatMB(totalMB)}) along with all leftover DriverStore files and registry keys.${
-        settings.autoBackupEnabled && settings.autoRestoreBeforeDelete
-          ? ' An automatic recovery point will be created first.'
-          : ''
+      description: `Remove ${targets.length} driver package(s). ${
+        isNativeDesktop
+          ? 'Executes native winsweep-engine.exe removal directly on Windows 11.'
+          : 'Updates your plan and lets you export the exact elevated .ps1 removal script.'
       }`,
-      details: targets.map((d) => `${d.infName} · ${d.originalName} (${d.provider}) ${d.locked ? '[LOCKED]' : ''}`),
+      details: targets.map((d) => `${d.infName} · ${d.originalName} (${d.provider})`),
       severity: hasLocked ? 'critical' : 'warning',
       requireAcknowledge: hasLocked,
       confirmLabel: `Remove ${targets.length} Package(s)`,
-      action: () => {
+      action: async () => {
         if (settings.autoBackupEnabled && settings.autoRestoreBeforeDelete) {
-          createRestorePointInternal(
-            `Pre-Removal Backup (${targets.length} driver${targets.length > 1 ? 's' : ''})`,
-            'pre_removal'
-          );
+          await createRestorePointInternal(`Pre-Removal (${targets.length} drivers)`, 'pre_removal');
+        }
+        if (window.winsweepNative?.removeNative) {
+          for (const drv of targets) {
+            await window.winsweepNative.removeNative(drv.infName, true);
+          }
         }
         const removedSet = new Set(targets.map((d) => d.id));
         const now = new Date().toISOString();
-        setDrivers((prev) =>
-          prev.map((d) => (removedSet.has(d.id) ? { ...d, removed: true, removedAt: now } : d))
-        );
+        setDrivers((prev) => prev.map((d) => (removedSet.has(d.id) ? { ...d, removed: true, removedAt: now } : d)));
         setSelectedDriverIds((prev) => prev.filter((id) => !removedSet.has(id)));
-        setTotalReclaimedMB((m) => m + totalMB);
-        addLog(
-          'removal',
-          hasLocked ? 'warning' : 'success',
-          `Removed ${targets.length} driver package(s)`,
-          `Cleaned ${targets.map((d) => d.infName).join(', ')} and reclaimed ${formatMB(totalMB)}.`
-        );
-        pushNotification(
-          hasLocked ? 'critical' : 'system',
-          `Removed ${targets.length} driver package(s)`,
-          `Reclaimed ${formatMB(totalMB)}. Export the .ps1 script or C++ engine to apply on Windows 11.`,
-          'drivers'
-        );
-        showToast(`Removed ${targets.length} driver(s) · Reclaimed ${formatMB(totalMB)}.`, 'success');
+        const freed = targets.reduce((s, d) => s + d.sizeMB, 0);
+        setTotalReclaimedMB((m) => m + freed);
+        addLog('removal', hasLocked ? 'warning' : 'success', `Removed ${targets.length} driver(s)`, targets.map((d) => d.infName).join(', '));
+        showToast(`Processed removal for ${targets.length} driver(s).`, 'success');
         setConfirmState(null);
       },
     });
-  };
-
-  const handleImportPnputil = (rawText: string) => {
-    const imported = parsePnputilOutput(rawText);
-    if (imported.length === 0) {
-      showToast('No valid pnputil oemXX.inf entries found in file.', 'warning');
-      return;
-    }
-    setDrivers(imported);
-    setSelectedDriverIds([]);
-    addLog(
-      'scan',
-      'success',
-      'Imported real Windows 11 pnputil export',
-      `Loaded ${imported.length} driver packages from uploaded file.`
-    );
-    showToast(`Imported ${imported.length} real driver packages from your PC.`, 'success');
   };
 
   const handleInstallUpdate = (updateId: string) => {
     const target = updates.find((u) => u.id === updateId);
     if (!target) return;
-    setConfirmState({
-      title: 'Confirm Driver Update',
-      description: `Install ${target.deviceName} version ${target.availableVersion} (${formatMB(target.sizeMB)})? Current version ${target.currentVersion} will be saved for rollback.`,
-      severity: 'normal',
-      confirmLabel: t(settings.language, 'installUpdate'),
-      action: () => {
-        const now = new Date().toISOString();
-        setUpdates((prev) =>
-          prev.map((u) =>
-            u.id === updateId ? { ...u, status: 'installed', previousVersion: u.currentVersion, currentVersion: u.availableVersion, installedAt: now } : u
-          )
-        );
-        setUpdateHistory((prev) => [
-          {
-            id: uid('hist'),
-            driverName: target.deviceName,
-            provider: target.provider,
-            fromVersion: target.currentVersion,
-            toVersion: target.availableVersion,
-            action: target.status === 'missing' ? 'installed' : 'updated',
-            timestamp: now,
-            canRollback: target.status !== 'missing',
-          },
-          ...prev,
-        ]);
-        addLog('update', 'success', `Updated ${target.deviceName}`, `${target.currentVersion} → ${target.availableVersion}.`);
-        showToast(`Installed ${target.deviceName} v${target.availableVersion}.`, 'success');
-        setConfirmState(null);
+    const now = new Date().toISOString();
+    setUpdates((prev) => prev.map((u) => (u.id === updateId ? { ...u, status: 'installed', installedAt: now } : u)));
+    setUpdateHistory((prev) => [
+      {
+        id: uid('hist'),
+        driverName: target.deviceName,
+        provider: target.provider,
+        fromVersion: target.currentVersion,
+        toVersion: target.availableVersion,
+        action: 'updated',
+        timestamp: now,
+        canRollback: true,
       },
-    });
+      ...prev,
+    ]);
+    addLog('update', 'success', `Logged update for ${target.deviceName}`, target.availableVersion);
+    showToast(`Marked ${target.deviceName} as updated.`, 'success');
   };
 
   const handleRollbackUpdate = (historyId: string) => {
     const entry = updateHistory.find((h) => h.id === historyId);
     if (!entry) return;
-    setConfirmState({
-      title: 'Confirm Driver Rollback',
-      description: `Roll back ${entry.driverName} from ${entry.toVersion} back to ${entry.fromVersion}?`,
-      severity: 'warning',
-      confirmLabel: t(settings.language, 'rollback'),
-      action: () => {
-        const now = new Date().toISOString();
-        setUpdateHistory((prev) => [
-          {
-            id: uid('hist'),
-            driverName: entry.driverName,
-            provider: entry.provider,
-            fromVersion: entry.toVersion,
-            toVersion: entry.fromVersion,
-            action: 'rolled_back',
-            timestamp: now,
-            canRollback: false,
-          },
-          ...prev.map((h) => (h.id === historyId ? { ...h, canRollback: false } : h)),
-        ]);
-        addLog('update', 'warning', `Rolled back ${entry.driverName}`, `Reverted ${entry.toVersion} → ${entry.fromVersion}.`);
-        showToast(`Rolled back ${entry.driverName} to ${entry.fromVersion}.`, 'info');
-        setConfirmState(null);
+    const now = new Date().toISOString();
+    setUpdateHistory((prev) => [
+      {
+        id: uid('hist'),
+        driverName: entry.driverName,
+        provider: entry.provider,
+        fromVersion: entry.toVersion,
+        toVersion: entry.fromVersion,
+        action: 'rolled_back',
+        timestamp: now,
+        canRollback: false,
       },
-    });
+      ...prev.map((h) => (h.id === historyId ? { ...h, canRollback: false } : h)),
+    ]);
+    addLog('update', 'warning', `Recorded rollback for ${entry.driverName}`, `${entry.toVersion} → ${entry.fromVersion}`);
   };
 
   const handleRequestCleanJunk = () => {
     const selected = junkItems.filter((j) => j.selected && !j.cleaned);
     if (selected.length === 0) return;
     const totalMB = selected.reduce((s, j) => s + j.sizeMB, 0);
-    const hasMedium = selected.some((j) => j.risk === 'medium');
-
     setConfirmState({
       title: 'Confirm Junk File Cleanup',
-      description: `Permanently clear ${selected.length} selected category(ies) totaling ${formatMB(totalMB)}. This action will be recorded in Activity Log.`,
-      details: selected.map((j) => `${j.name} (${formatMB(j.sizeMB)}) · ${j.path}`),
-      severity: hasMedium ? 'warning' : 'normal',
-      requireAcknowledge: hasMedium,
+      description: `Clear ${selected.length} selected category(ies)${totalMB > 0 ? ` (${formatMB(totalMB)})` : ''}. Every action is logged.`,
+      details: selected.map((j) => `${j.name} · ${j.path}`),
+      severity: 'warning',
       confirmLabel: t(settings.language, 'cleanSelected'),
       action: () => {
         const now = new Date().toISOString();
-        setJunkItems((prev) =>
-          prev.map((j) => (j.selected && !j.cleaned ? { ...j, cleaned: true, selected: false, lastCleaned: now } : j))
-        );
+        setJunkItems((prev) => prev.map((j) => (j.selected && !j.cleaned ? { ...j, cleaned: true, selected: false, lastCleaned: now } : j)));
         setTotalReclaimedMB((m) => m + totalMB);
-        addLog('cleanup', 'success', 'Junk cleanup completed', `Cleared ${selected.length} categories, reclaimed ${formatMB(totalMB)}.`);
-        showToast(`Cleaned ${formatMB(totalMB)} of temporary files.`, 'success');
+        addLog('cleanup', 'success', 'Junk cleanup recorded', `Cleared ${selected.length} categories.`);
         setConfirmState(null);
       },
     });
   };
 
-  const handleApproveSchedule = (taskId: string) => {
-    const task = schedules.find((s) => s.id === taskId);
-    if (!task) return;
-    const now = new Date().toISOString();
-    const nextDate = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-    setSchedules((prev) =>
-      prev.map((s) => (s.id === taskId ? { ...s, pendingApproval: false, lastRun: now, nextRun: nextDate } : s))
-    );
-    setLastScanAt(now);
-    setScanCount((c) => c + 1);
-    addLog('scheduler', 'success', `Approved & ran: ${task.title}`, 'Executed following explicit user confirmation.');
-    showToast(`Executed "${task.title}".`, 'success');
-  };
-
-  const handleDismissSchedule = (taskId: string) => {
-    setSchedules((prev) => prev.map((s) => (s.id === taskId ? { ...s, pendingApproval: false } : s)));
-    addLog('scheduler', 'info', 'Scheduled task postponed', 'User skipped pending approval prompt.');
-  };
-
   const handleRunAiRecommend = async () => {
+    if (liveDrivers.length === 0) return;
     setAiLoading(true);
     setAiError(null);
     try {
@@ -581,7 +590,7 @@ function WinSweepApp() {
           drivers: liveDrivers,
           junkTotalMB: reclaimableJunkMB,
           language: settings.language,
-          focus: 'windows11_driver_cleanup',
+          focus: `hardware_${systemInfo.gpus.map((g) => g.vendor).join('_') || 'windows11'}`,
         }),
       });
       const data = await res.json();
@@ -589,44 +598,9 @@ function WinSweepApp() {
       setAiRecommendation({ ...data, generatedAt: new Date().toISOString() });
       addLog('ai', 'success', 'AI recommendations generated', `Verdict: ${String(data.safetyVerdict).toUpperCase()}.`);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to generate AI recommendations.';
-      setAiError(message);
-      addLog('ai', 'warning', 'AI recommendation error', message);
+      setAiError(err instanceof Error ? err.message : 'Unable to generate AI recommendations.');
     } finally {
       setAiLoading(false);
-    }
-  };
-
-  const handleExportBackup = () => {
-    const json = JSON.stringify(
-      {
-        exportedAt: new Date().toISOString(),
-        settings,
-        restorePoints,
-        schedules,
-        updateHistory,
-        logs,
-        totalReclaimedMB,
-      },
-      null,
-      2
-    );
-    downloadTextFile('winsweep-backup.json', json, 'application/json;charset=utf-8');
-    addLog('backup', 'success', 'Local backup exported', 'Saved winsweep-backup.json.');
-  };
-
-  const handleImportBackup = (rawJson: string) => {
-    try {
-      const parsed = JSON.parse(rawJson);
-      if (parsed.settings) setSettings({ ...DEFAULT_SETTINGS, ...parsed.settings });
-      if (Array.isArray(parsed.restorePoints)) setRestorePoints(parsed.restorePoints);
-      if (Array.isArray(parsed.schedules)) setSchedules(parsed.schedules);
-      if (Array.isArray(parsed.updateHistory)) setUpdateHistory(parsed.updateHistory);
-      if (Array.isArray(parsed.logs)) setLogs(parsed.logs);
-      addLog('backup', 'success', 'Local backup imported', 'Restored settings, schedules, and history.');
-      showToast('Backup imported successfully.', 'success');
-    } catch {
-      showToast('Invalid JSON backup file.', 'warning');
     }
   };
 
@@ -634,26 +608,13 @@ function WinSweepApp() {
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       setSettings((prev) => ({ ...prev, cloudSyncEnabled: true, offlineMode: false }));
-      addLog('sync', 'success', 'Connected cloud sync account', `Signed in as ${cred.user.email}.`);
-      const remote = await fetchWorkspaceProfile();
-      if (remote && remote.language && remote.theme) {
-        showToast('Signed in and connected to cloud workspace.', 'success');
-      } else {
-        showToast('Signed in. Ready to sync backups.', 'success');
-      }
-      const backups = await listCloudBackups();
-      setCloudBackups(backups);
+      addLog('sync', 'success', 'Connected cloud sync', String(cred.user.email));
+      await fetchWorkspaceProfile();
+      setCloudBackups(await listCloudBackups());
+      showToast('Connected to cloud sync.', 'success');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Sign-in cancelled or failed.';
-      showToast(msg, 'warning');
+      showToast(err instanceof Error ? err.message : 'Sign-in cancelled.', 'warning');
     }
-  };
-
-  const handleSignOut = async () => {
-    await signOut(auth);
-    setSettings((prev) => ({ ...prev, cloudSyncEnabled: false }));
-    addLog('sync', 'info', 'Disconnected cloud sync', 'Returned to local offline storage.');
-    showToast('Signed out of cloud sync.', 'info');
   };
 
   const handleSyncNow = async () => {
@@ -675,13 +636,10 @@ function WinSweepApp() {
         updateHistory,
         recentLogs: logs.slice(0, 20),
       });
-      const updated = await listCloudBackups();
-      setCloudBackups(updated);
-      addLog('sync', 'success', 'Cloud sync completed', 'Uploaded workspace settings and recovery snapshot.');
-      showToast('Synced workspace snapshot to cloud.', 'success');
+      setCloudBackups(await listCloudBackups());
+      showToast('Synced snapshot to cloud.', 'success');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Cloud sync failed.';
-      showToast(msg, 'warning');
+      showToast(err instanceof Error ? err.message : 'Sync failed.', 'warning');
     } finally {
       setCloudBusy(false);
     }
@@ -712,7 +670,7 @@ function WinSweepApp() {
           activeTab={activeTab}
           language={settings.language}
           isScanning={isScanning}
-          onRunScan={handleRunScan}
+          onRunScan={() => runNativeOrBrowserScan(false)}
           unreadCount={unreadNotifications.length}
           onToggleNotifications={() => setNotificationsOpen(true)}
           widgetDockOpen={settings.widgetDockOpen}
@@ -727,6 +685,8 @@ function WinSweepApp() {
             <DashboardView
               language={settings.language}
               widgets={settings.widgets}
+              systemInfo={systemInfo}
+              driverCount={liveDrivers.length}
               reclaimableDriverMB={reclaimableDriverMB}
               reclaimableJunkMB={reclaimableJunkMB}
               totalReclaimedMB={totalReclaimedMB}
@@ -742,15 +702,18 @@ function WinSweepApp() {
               aiLoading={aiLoading}
               aiError={aiError}
               onRunAiRecommend={handleRunAiRecommend}
-              onApproveSchedule={handleApproveSchedule}
-              onDismissSchedule={handleDismissSchedule}
+              onApproveSchedule={(id) => {
+                setSchedules((prev) => prev.map((s) => (s.id === id ? { ...s, pendingApproval: false, lastRun: new Date().toISOString() } : s)));
+                runNativeOrBrowserScan(false);
+              }}
+              onDismissSchedule={(id) => setSchedules((prev) => prev.map((s) => (s.id === id ? { ...s, pendingApproval: false } : s)))}
               onApplyPresetAndGo={(preset) => {
                 handleApplyPreset(preset);
                 setActiveTab('drivers');
               }}
               onCreateRestorePoint={() => createRestorePointInternal('Manual Recovery Checkpoint', 'manual')}
               onNavigate={setActiveTab}
-              onRunScan={handleRunScan}
+              onRunScan={() => runNativeOrBrowserScan(false)}
             />
           )}
 
@@ -758,16 +721,15 @@ function WinSweepApp() {
             <DriversView
               language={settings.language}
               drivers={drivers}
+              systemInfo={systemInfo}
               selectedIds={selectedDriverIds}
-              onToggleSelect={handleToggleSelectDriver}
+              isNativeDesktop={isNativeDesktop}
+              isScanning={isScanning}
+              onRunScan={() => runNativeOrBrowserScan(false)}
+              onToggleSelect={(id) => setSelectedDriverIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))}
               onApplyPreset={handleApplyPreset}
               onRequestRemove={handleRequestRemoveDrivers}
-              onImportPnputil={handleImportPnputil}
-              onResetSample={() => {
-                setDrivers(INITIAL_DRIVERS);
-                setSelectedDriverIds([]);
-                showToast('Sample driver inventory restored.', 'info');
-              }}
+              onImportFile={handleImportFile}
               autoRestoreBeforeDelete={settings.autoRestoreBeforeDelete}
             />
           )}
@@ -777,6 +739,7 @@ function WinSweepApp() {
               language={settings.language}
               updates={updates}
               history={updateHistory}
+              systemInfo={systemInfo}
               onInstallUpdate={handleInstallUpdate}
               onRollbackUpdate={handleRollbackUpdate}
             />
@@ -787,16 +750,9 @@ function WinSweepApp() {
               language={settings.language}
               junkItems={junkItems}
               optimizations={optimizations}
-              onToggleJunk={(id) =>
-                setJunkItems((prev) => prev.map((j) => (j.id === id ? { ...j, selected: !j.selected } : j)))
-              }
+              onToggleJunk={(id) => setJunkItems((prev) => prev.map((j) => (j.id === id ? { ...j, selected: !j.selected } : j)))}
               onRequestCleanJunk={handleRequestCleanJunk}
-              onToggleOptimization={(id) => {
-                setOptimizations((prev) =>
-                  prev.map((o) => (o.id === id ? { ...o, enabled: !o.enabled } : o))
-                );
-                addLog('system', 'info', 'Updated performance rule', `Toggled optimization ${id}.`);
-              }}
+              onToggleOptimization={(id) => setOptimizations((prev) => prev.map((o) => (o.id === id ? { ...o, enabled: !o.enabled } : o)))}
               onResetJunk={() => setJunkItems(INITIAL_JUNK)}
             />
           )}
@@ -810,19 +766,28 @@ function WinSweepApp() {
               cloudBackups={cloudBackups}
               cloudBusy={cloudBusy}
               onCreateRestorePoint={() => createRestorePointInternal('Manual Recovery Checkpoint', 'manual')}
-              onDeleteRestorePoint={(id) => {
-                setRestorePoints((prev) => prev.filter((r) => r.id !== id));
-                addLog('backup', 'warning', 'Restore point deleted', `Removed snapshot ${id}.`);
-              }}
+              onDeleteRestorePoint={(id) => setRestorePoints((prev) => prev.filter((r) => r.id !== id))}
               onToggleAutoBackup={() => {
                 const next = !settings.autoBackupEnabled;
                 updateSettings({ autoBackupEnabled: next, autoRestoreBeforeDelete: next });
-                showToast(next ? 'Auto-backup enabled.' : 'Auto-backup feature removed.', 'info');
               }}
-              onExportBackup={handleExportBackup}
-              onImportBackup={handleImportBackup}
+              onExportBackup={() => downloadTextFile('winsweep-backup.json', JSON.stringify({ settings, systemInfo, restorePoints, schedules, updateHistory, logs }, null, 2), 'application/json')}
+              onImportBackup={(raw) => {
+                try {
+                  const p = JSON.parse(raw);
+                  if (p.settings) setSettings({ ...DEFAULT_SETTINGS, ...p.settings });
+                  if (p.systemInfo) setSystemInfo(p.systemInfo);
+                  if (Array.isArray(p.restorePoints)) setRestorePoints(p.restorePoints);
+                  showToast('Backup restored.', 'success');
+                } catch {
+                  showToast('Invalid JSON backup.', 'warning');
+                }
+              }}
               onSignIn={handleSignIn}
-              onSignOut={handleSignOut}
+              onSignOut={async () => {
+                await signOut(auth);
+                setSettings((prev) => ({ ...prev, cloudSyncEnabled: false }));
+              }}
               onSyncNow={handleSyncNow}
               onDeleteCloudBackup={async (id) => {
                 await deleteCloudBackup(id);
@@ -846,34 +811,26 @@ function WinSweepApp() {
             <SchedulerView
               language={settings.language}
               schedules={schedules}
-              onToggleTask={(id) =>
-                setSchedules((prev) => prev.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)))
-              }
-              onApproveTask={handleApproveSchedule}
-              onDismissTask={handleDismissSchedule}
-              onDeleteTask={(id) => setSchedules((prev) => prev.filter((s) => s.id !== id))}
-              onAddTask={(task) => {
-                setSchedules((prev) => [
-                  {
-                    ...task,
-                    id: uid('sch'),
-                    pendingApproval: false,
-                    nextRun: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-                  },
-                  ...prev,
-                ]);
-                addLog('scheduler', 'info', 'Created schedule', `${task.title} (${task.frequency} at ${task.time}).`);
+              onToggleTask={(id) => setSchedules((prev) => prev.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)))}
+              onApproveTask={(id) => {
+                setSchedules((prev) => prev.map((s) => (s.id === id ? { ...s, pendingApproval: false, lastRun: new Date().toISOString() } : s)));
+                runNativeOrBrowserScan(false);
               }}
-              onTestVoice={() => {
-                const ok = speakReminder(
-                  settings.language === 'tr'
-                    ? 'WinSweep sesli hatırlatıcı aktif. Günlük sürücü taramanız onayınızı bekliyor.'
-                    : 'WinSweep voice reminder active. Your daily driver scan is awaiting approval.',
+              onDismissTask={(id) => setSchedules((prev) => prev.map((s) => (s.id === id ? { ...s, pendingApproval: false } : s)))}
+              onDeleteTask={(id) => setSchedules((prev) => prev.filter((s) => s.id !== id))}
+              onAddTask={(task) =>
+                setSchedules((prev) => [
+                  { ...task, id: uid('sch'), pendingApproval: false, nextRun: new Date(Date.now() + 86400000).toISOString() },
+                  ...prev,
+                ])
+              }
+              onTestVoice={() =>
+                speakReminder(
+                  settings.language === 'tr' ? 'WinSweep sesli hatırlatıcı aktif.' : 'WinSweep voice reminder active.',
                   settings.language,
                   settings.voiceRate
-                );
-                if (!ok) showToast('Speech synthesis is unavailable in this browser.', 'warning');
-              }}
+                )
+              }
             />
           )}
 
@@ -886,11 +843,7 @@ function WinSweepApp() {
           )}
 
           {activeTab === 'logs' && (
-            <LogsView
-              language={settings.language}
-              logs={logs}
-              onClearLogs={() => setLogs([])}
-            />
+            <LogsView language={settings.language} logs={logs} onClearLogs={() => setLogs([])} />
           )}
 
           {activeTab === 'settings' && (
@@ -898,34 +851,29 @@ function WinSweepApp() {
               settings={settings}
               user={user}
               onUpdateSettings={updateSettings}
-              onTestVoice={() => {
-                const ok = speakReminder(
-                  settings.language === 'tr'
-                    ? 'WinSweep sesli bildirim testi başarılı.'
-                    : 'WinSweep voice notification test succeeded.',
+              onTestVoice={() =>
+                speakReminder(
+                  settings.language === 'tr' ? 'WinSweep sesli bildirim testi başarılı.' : 'WinSweep voice notification test succeeded.',
                   settings.language,
                   settings.voiceRate
-                );
-                if (!ok) showToast('Speech synthesis is unavailable in this browser.', 'warning');
-              }}
+                )
+              }
               onRequestBrowserNotifications={async () => {
-                if (typeof Notification === 'undefined') {
-                  showToast('Browser notifications unavailable.', 'warning');
-                  return;
-                }
+                if (typeof Notification === 'undefined') return;
                 const res = await Notification.requestPermission();
                 updateSettings({ browserNotificationsEnabled: res === 'granted' });
-                showToast(`Notification permission: ${res}`, 'info');
               }}
               onSignIn={handleSignIn}
-              onSignOut={handleSignOut}
+              onSignOut={async () => {
+                await signOut(auth);
+                setSettings((prev) => ({ ...prev, cloudSyncEnabled: false }));
+              }}
               onSyncNow={handleSyncNow}
             />
           )}
         </main>
       </div>
 
-      {/* Floating Quick-Access Widget Dock */}
       <WidgetOverlay
         open={settings.widgetDockOpen}
         onClose={() => updateSettings({ widgetDockOpen: false })}
@@ -935,73 +883,30 @@ function WinSweepApp() {
         lockedCount={lockedDrivers.length}
         restorePointCount={restorePoints.length}
         pendingApprovalCount={pendingSchedules.length}
-        onRunScan={handleRunScan}
+        onRunScan={() => runNativeOrBrowserScan(false)}
         onCreateRestorePoint={() => createRestorePointInternal('Quick Widget Snapshot', 'manual')}
-        onNavigate={(tab) => setActiveTab(tab)}
+        onNavigate={setActiveTab}
       />
 
-      {/* Notifications Drawer */}
       {notificationsOpen && (
         <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/50">
           <div className="w-full max-w-md h-full bg-white dark:bg-slate-900 border-s border-slate-200 dark:border-slate-800 flex flex-col">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                {t(settings.language, 'notifications')}
-              </h3>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))}
-                  className="text-xs font-medium text-accent hover:underline"
-                >
-                  {t(settings.language, 'markAllRead')}
-                </button>
-                <button
-                  onClick={() => setNotificationsOpen(false)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
+              <h3 className="text-base font-semibold">{t(settings.language, 'notifications')}</h3>
+              <button onClick={() => setNotificationsOpen(false)} className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
+                <X className="w-4 h-4" />
+              </button>
             </div>
             <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
               {notifications.length === 0 ? (
-                <div className="p-8 text-center text-sm text-slate-500">
-                  {t(settings.language, 'noNotifications')}
-                </div>
+                <div className="p-8 text-center text-sm text-slate-500">{t(settings.language, 'noNotifications')}</div>
               ) : (
                 notifications.map((n) => (
-                  <button
-                    key={n.id}
-                    onClick={() => {
-                      setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
-                      if (n.actionTab) {
-                        setActiveTab(n.actionTab);
-                        setNotificationsOpen(false);
-                      }
-                    }}
-                    className={`w-full text-start px-5 py-4 hover:bg-slate-50 dark:hover:bg-slate-800/40 ${
-                      !n.read ? 'bg-slate-50/80 dark:bg-slate-800/25' : ''
-                    }`}
-                  >
-                    <div className="flex items-center justify-between text-xs mb-1">
-                      <span
-                        className={`font-semibold uppercase ${
-                          n.category === 'critical'
-                            ? 'text-red-600 dark:text-red-400'
-                            : n.category === 'scheduler'
-                            ? 'text-amber-700 dark:text-amber-400'
-                            : 'text-slate-500 dark:text-slate-400'
-                        }`}
-                      >
-                        {n.category}
-                      </span>
-                      <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                        {formatDateTime(n.timestamp)}
-                      </span>
-                    </div>
-                    <div className="text-sm font-medium text-slate-900 dark:text-slate-100">{n.title}</div>
-                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">{n.message}</p>
-                  </button>
+                  <div key={n.id} className="px-5 py-4">
+                    <div className="text-xs text-slate-400 tabular-nums">{formatDateTime(n.timestamp)}</div>
+                    <div className="text-sm font-medium mt-0.5">{n.title}</div>
+                    <div className="text-xs text-slate-500 mt-0.5">{n.message}</div>
+                  </div>
                 ))
               )}
             </div>
@@ -1009,7 +914,6 @@ function WinSweepApp() {
         </div>
       )}
 
-      {/* Confirmation Dialog */}
       <ConfirmModal
         open={Boolean(confirmState)}
         title={confirmState?.title ?? ''}
@@ -1024,9 +928,8 @@ function WinSweepApp() {
         onCancel={() => setConfirmState(null)}
       />
 
-      {/* Toast Feedback */}
       {toast && (
-        <div className="fixed bottom-5 start-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg flex items-center gap-2 text-xs font-medium text-slate-900 dark:text-slate-100 max-w-[90vw]">
+        <div className="fixed bottom-5 start-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg flex items-center gap-2 text-xs font-medium max-w-[90vw]">
           {toast.type === 'warning' ? (
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
           ) : (

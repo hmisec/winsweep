@@ -9,6 +9,7 @@ import type {
   ActivityLog,
   AppNotification,
   AppSettings,
+  SystemHardwareInfo,
 } from '../types/app';
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -39,380 +40,33 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ],
 };
 
-export const INITIAL_DRIVERS: DriverItem[] = [
-  {
-    id: 'drv-nv-old-1',
-    infName: 'oem42.inf',
-    originalName: 'nv_dispi.inf',
-    provider: 'NVIDIA',
-    className: 'Display',
-    version: '31.0.15.4633',
-    date: '2024-12-08',
-    sizeMB: 842.4,
-    status: 'superseded',
-    risk: 'low',
-    locked: false,
-    driverStorePath: 'C:\\Windows\\System32\\DriverStore\\FileRepository\\nv_dispi.inf_amd64_8c1d2e3f',
-    signedBy: 'Microsoft Windows Hardware Compatibility Publisher',
-    leftoverFiles: [
-      'C:\\Windows\\System32\\DriverStore\\Temp\\nv_54633_cache',
-      'C:\\ProgramData\\NVIDIA Corporation\\Downloader\\old_54633',
-    ],
-    registryKeys: [
-      'HKLM\\SYSTEM\\CurrentControlSet\\Services\\nvlddmkm\\Legacy\\54633',
-      'HKLM\\SOFTWARE\\NVIDIA Corporation\\Global\\FT\\OldBuild',
-    ],
-    description: 'Superseded GeForce Game Ready display driver package replaced by version 32.0.15.6614.',
-    hardwareId: 'PCI\\VEN_10DE&DEV_2684',
-  },
-  {
-    id: 'drv-nv-old-2',
-    infName: 'oem19.inf',
-    originalName: 'nv_dispig.inf',
-    provider: 'NVIDIA',
-    className: 'Display',
-    version: '31.0.15.3758',
-    date: '2024-06-14',
-    sizeMB: 785.1,
-    status: 'orphaned',
-    risk: 'low',
-    locked: false,
-    driverStorePath: 'C:\\Windows\\System32\\DriverStore\\FileRepository\\nv_dispig.inf_amd64_1a90b742',
-    signedBy: 'Microsoft Windows Hardware Compatibility Publisher',
-    leftoverFiles: [
-      'C:\\Windows\\System32\\DriverStore\\Temp\\nv_53758',
-    ],
-    registryKeys: [
-      'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Video\\{OLD-NV-53758}',
-    ],
-    description: 'Old orphaned GPU driver copy left behind after a Windows 11 24H2 feature upgrade.',
-    hardwareId: 'PCI\\VEN_10DE&DEV_2684',
-  },
-  {
-    id: 'drv-realtek-locked',
-    infName: 'oem27.inf',
-    originalName: 'hdxrt.inf',
-    provider: 'Realtek Semiconductor Corp.',
-    className: 'MEDIA',
-    version: '6.0.9411.1',
-    date: '2023-11-02',
-    sizeMB: 138.6,
-    status: 'locked',
-    risk: 'medium',
-    locked: true,
-    lockReason: 'Held open by audiodg.exe and Realtek Audio Universal Service (RtkAudUService64). Requires force uninstall + reboot scrub.',
-    driverStorePath: 'C:\\Windows\\System32\\DriverStore\\FileRepository\\hdxrt.inf_amd64_b82f9c01',
-    signedBy: 'Microsoft Windows Hardware Compatibility Publisher',
-    leftoverFiles: [
-      'C:\\Windows\\System32\\RTKVHD64.sys.bak',
-      'C:\\Program Files\\Realtek\\Audio\\HDA\\old_logs',
-    ],
-    registryKeys: [
-      'HKLM\\SYSTEM\\CurrentControlSet\\Services\\IntcAzAudAddService\\Legacy',
-    ],
-    description: 'Legacy Realtek High Definition Audio package blocked by standard Device Manager removal.',
-    hardwareId: 'HDAUDIO\\FUNC_01&VEN_10EC&DEV_1220',
-  },
-  {
-    id: 'drv-printer-canon',
-    infName: 'oem51.inf',
-    originalName: 'cnmpd64.inf',
-    provider: 'Canon Inc.',
-    className: 'Printer',
-    version: '2.94.2.10',
-    date: '2022-09-18',
-    sizeMB: 96.3,
-    status: 'orphaned',
-    risk: 'low',
-    locked: false,
-    driverStorePath: 'C:\\Windows\\System32\\DriverStore\\FileRepository\\cnmpd64.inf_amd64_331ac79e',
-    signedBy: 'Canon Inc.',
-    leftoverFiles: [
-      'C:\\Windows\\System32\\spool\\drivers\\x64\\3\\CNM_OLD',
-    ],
-    registryKeys: [
-      'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Print\\Environments\\Windows x64\\Drivers\\Version-3\\Canon Old',
-    ],
-    description: 'Unbound printer package with no physical printer attached to this PC.',
-    hardwareId: 'USBPRINT\\CanonTS8300',
-  },
-  {
-    id: 'drv-bt-stale',
-    infName: 'oem34.inf',
-    originalName: 'ibtusb.inf',
-    provider: 'Intel Corporation',
-    className: 'Bluetooth',
-    version: '22.240.0.2',
-    date: '2024-03-11',
-    sizeMB: 62.8,
-    status: 'superseded',
-    risk: 'low',
-    locked: false,
-    driverStorePath: 'C:\\Windows\\System32\\DriverStore\\FileRepository\\ibtusb.inf_amd64_7a24f01b',
-    signedBy: 'Microsoft Windows Hardware Compatibility Publisher',
-    leftoverFiles: ['C:\\Windows\\System32\\DriverStore\\Temp\\ibt_old'],
-    registryKeys: ['HKLM\\SYSTEM\\CurrentControlSet\\Services\\BTHUSB\\Parameters\\OldIntel'],
-    description: 'Old Intel Wireless Bluetooth package replaced by 23.80.0.3.',
-    hardwareId: 'USB\\VID_8087&PID_0033',
-  },
-  {
-    id: 'drv-razer-stubborn',
-    infName: 'oem63.inf',
-    originalName: 'rzcontrol.inf',
-    provider: 'Razer Inc.',
-    className: 'HIDClass',
-    version: '10.0.151.1',
-    date: '2023-05-20',
-    sizeMB: 44.2,
-    status: 'locked',
-    risk: 'medium',
-    locked: true,
-    lockReason: 'Filter driver rzcontrol.sys remains registered on USB Root Hub after Synapse uninstall.',
-    driverStorePath: 'C:\\Windows\\System32\\DriverStore\\FileRepository\\rzcontrol.inf_amd64_644f9ab2',
-    signedBy: 'Razer USA Ltd.',
-    leftoverFiles: [
-      'C:\\Windows\\System32\\drivers\\rzcontrol.sys',
-      'C:\\ProgramData\\Razer\\OldCache',
-    ],
-    registryKeys: [
-      'HKLM\\SYSTEM\\CurrentControlSet\\Services\\RzControl',
-      'HKLM\\SOFTWARE\\WOW6432Node\\Razer\\Residue',
-    ],
-    description: 'Stubborn peripheral filter driver often refusing removal in Windows 11.',
-    hardwareId: 'USB\\VID_1532&PID_008A',
-  },
-  {
-    id: 'drv-amd-chipset',
-    infName: 'oem11.inf',
-    originalName: 'amdpsp.inf',
-    provider: 'Advanced Micro Devices, Inc.',
-    className: 'SecurityDevices',
-    version: '5.27.0.0',
-    date: '2025-10-12',
-    sizeMB: 18.4,
-    status: 'active',
-    risk: 'high',
-    locked: true,
-    lockReason: 'Active Platform Security Processor driver required by Windows 11 TPM & BitLocker.',
-    driverStorePath: 'C:\\Windows\\System32\\DriverStore\\FileRepository\\amdpsp.inf_amd64_c29a1b04',
-    signedBy: 'Microsoft Windows Hardware Compatibility Publisher',
-    leftoverFiles: [],
-    registryKeys: ['HKLM\\SYSTEM\\CurrentControlSet\\Services\\amdpsp'],
-    description: 'Core security processor driver currently bound to motherboard hardware.',
-    hardwareId: 'PCI\\VEN_1022&DEV_14CA',
-  },
-  {
-    id: 'drv-nvme-boot',
-    infName: 'oem04.inf',
-    originalName: 'stornvme_oem.inf',
-    provider: 'Samsung Electronics',
-    className: 'SCSIAdapter',
-    version: '3.3.0.2003',
-    date: '2025-02-01',
-    sizeMB: 12.1,
-    status: 'active',
-    risk: 'high',
-    locked: true,
-    lockReason: 'Boot-critical NVMe storage controller driver. Removing will prevent Windows from booting.',
-    driverStorePath: 'C:\\Windows\\System32\\DriverStore\\FileRepository\\stornvme_oem.inf_amd64_18df22',
-    signedBy: 'Microsoft Windows Hardware Compatibility Publisher',
-    leftoverFiles: [],
-    registryKeys: ['HKLM\\SYSTEM\\CurrentControlSet\\Services\\secnvme'],
-    description: 'Primary OS disk storage driver. Protected by WinSweep safety guard.',
-    hardwareId: 'PCI\\VEN_144D&DEV_A80A',
-  },
-  {
-    id: 'drv-vbox-old',
-    infName: 'oem58.inf',
-    originalName: 'vboxnetlwf.inf',
-    provider: 'Oracle Corporation',
-    className: 'NetService',
-    version: '6.1.44.0',
-    date: '2023-07-04',
-    sizeMB: 31.5,
-    status: 'orphaned',
-    risk: 'low',
-    locked: false,
-    driverStorePath: 'C:\\Windows\\System32\\DriverStore\\FileRepository\\vboxnetlwf.inf_amd64_f4c002',
-    signedBy: 'Oracle Corporation',
-    leftoverFiles: ['C:\\Windows\\System32\\drivers\\VBoxNetLwf.sys'],
-    registryKeys: ['HKLM\\SYSTEM\\CurrentControlSet\\Services\\VBoxNetLwf'],
-    description: 'Leftover VirtualBox bridged network adapter filter after software removal.',
-    hardwareId: 'oracle_VBoxNetLwf',
-  },
-  {
-    id: 'drv-webcam-old',
-    infName: 'oem49.inf',
-    originalName: 'logi_cam.inf',
-    provider: 'Logitech',
-    className: 'Camera',
-    version: '1.12.22.0',
-    date: '2023-02-19',
-    sizeMB: 24.7,
-    status: 'orphaned',
-    risk: 'low',
-    locked: false,
-    driverStorePath: 'C:\\Windows\\System32\\DriverStore\\FileRepository\\logi_cam.inf_amd64_49b120',
-    signedBy: 'Logitech Inc.',
-    leftoverFiles: ['C:\\ProgramData\\Logishrd\\OldCamCache'],
-    registryKeys: ['HKLM\\SOFTWARE\\Logitech\\CamOld'],
-    description: 'Disconnected USB webcam driver package unused for over 18 months.',
-    hardwareId: 'USB\\VID_046D&PID_085C',
-  },
-  {
-    id: 'drv-intel-wifi-old',
-    infName: 'oem22.inf',
-    originalName: 'netwtw6e.inf',
-    provider: 'Intel Corporation',
-    className: 'Net',
-    version: '22.210.0.5',
-    date: '2024-01-25',
-    sizeMB: 112.4,
-    status: 'superseded',
-    risk: 'low',
-    locked: false,
-    driverStorePath: 'C:\\Windows\\System32\\DriverStore\\FileRepository\\netwtw6e.inf_amd64_90dc4a',
-    signedBy: 'Microsoft Windows Hardware Compatibility Publisher',
-    leftoverFiles: ['C:\\Windows\\System32\\DriverStore\\Temp\\wifi_22210'],
-    registryKeys: ['HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e972}\\OldIntel'],
-    description: 'Superseded Wi-Fi 6E driver package replaced by 23.80.1.3.',
-    hardwareId: 'PCI\\VEN_8086&DEV_51F1',
-  },
-  {
-    id: 'drv-corsair-locked',
-    infName: 'oem67.inf',
-    originalName: 'corsairvbus.inf',
-    provider: 'Corsair Memory',
-    className: 'System',
-    version: '3.0.95.0',
-    date: '2023-08-30',
-    sizeMB: 19.2,
-    status: 'locked',
-    risk: 'medium',
-    locked: true,
-    lockReason: 'Virtual bus driver left in active root enumerator list after iCUE update.',
-    driverStorePath: 'C:\\Windows\\System32\\DriverStore\\FileRepository\\corsairvbus.inf_amd64_22af01',
-    signedBy: 'Corsair Memory, Inc.',
-    leftoverFiles: ['C:\\Windows\\System32\\drivers\\CorsairVBusDriver.sys'],
-    registryKeys: ['HKLM\\SYSTEM\\CurrentControlSet\\Services\\CorsairVBusDriver'],
-    description: 'Virtual USB input bus driver no longer attached to active hardware.',
-    hardwareId: 'ROOT\\CORSAIRBUS',
-  },
-];
+export const EMPTY_SYSTEM_INFO: SystemHardwareInfo = {
+  detected: false,
+  source: 'browser_gpu',
+  osName: 'Windows 11',
+  osBuild: 'Not scanned yet',
+  cpu: 'Unknown — run PC scan or import system report',
+  motherboard: 'Unknown',
+  gpus: [],
+  detectedAt: '',
+};
 
-export const INITIAL_UPDATES: DriverUpdateItem[] = [
-  {
-    id: 'upd-1',
-    deviceName: 'NVIDIA GeForce RTX 4070',
-    provider: 'NVIDIA',
-    className: 'Display',
-    currentVersion: '32.0.15.6614',
-    availableVersion: '32.0.15.7216',
-    previousVersion: '31.0.15.4633',
-    releaseDate: '2026-12-04',
-    sizeMB: 724.0,
-    priority: 'recommended',
-    status: 'available',
-    changelog: 'Improves DirectX 12 shader cache stability and reduces idle power draw on Windows 11 24H2.',
-  },
-  {
-    id: 'upd-2',
-    deviceName: 'Intel Wi-Fi 6E AX211',
-    provider: 'Intel Corporation',
-    className: 'Net',
-    currentVersion: '23.80.1.3',
-    availableVersion: '23.100.0.4',
-    previousVersion: '22.210.0.5',
-    releaseDate: '2026-11-28',
-    sizeMB: 48.2,
-    priority: 'critical',
-    status: 'available',
-    changelog: 'Patches wake-from-sleep disconnection bug and WPA3 handshake latency.',
-  },
-  {
-    id: 'upd-3',
-    deviceName: 'Realtek Audio Console Extension',
-    provider: 'Realtek Semiconductor Corp.',
-    className: 'MEDIA',
-    currentVersion: '6.0.9411.1',
-    availableVersion: '6.0.9718.1',
-    previousVersion: '6.0.9288.1',
-    releaseDate: '2026-11-15',
-    sizeMB: 86.5,
-    priority: 'recommended',
-    status: 'available',
-    changelog: 'Fixes microphone boost reset after cumulative Windows updates.',
-  },
-  {
-    id: 'upd-4',
-    deviceName: 'USB4 Root Router Host',
-    provider: 'Microsoft / AMD',
-    className: 'USB',
-    currentVersion: 'Missing',
-    availableVersion: '1.0.0.21',
-    releaseDate: '2026-10-22',
-    sizeMB: 14.8,
-    priority: 'critical',
-    status: 'missing',
-    changelog: 'Restores full 40 Gbps Thunderbolt/USB4 docking station support.',
-  },
-  {
-    id: 'upd-5',
-    deviceName: 'Intel Wireless Bluetooth',
-    provider: 'Intel Corporation',
-    className: 'Bluetooth',
-    currentVersion: '23.80.0.3',
-    availableVersion: '23.100.0.1',
-    previousVersion: '22.240.0.2',
-    releaseDate: '2026-12-01',
-    sizeMB: 36.4,
-    priority: 'optional',
-    status: 'available',
-    changelog: 'Adds LE Audio stability improvements for wireless headsets.',
-  },
-];
-
-export const INITIAL_UPDATE_HISTORY: UpdateHistoryEntry[] = [
-  {
-    id: 'hist-1',
-    driverName: 'NVIDIA GeForce RTX 4070',
-    provider: 'NVIDIA',
-    fromVersion: '31.0.15.4633',
-    toVersion: '32.0.15.6614',
-    action: 'updated',
-    timestamp: '2026-12-09T14:22:00Z',
-    canRollback: true,
-  },
-  {
-    id: 'hist-2',
-    driverName: 'Intel Wi-Fi 6E AX211',
-    provider: 'Intel Corporation',
-    fromVersion: '22.210.0.5',
-    toVersion: '23.80.1.3',
-    action: 'updated',
-    timestamp: '2026-11-30T09:15:00Z',
-    canRollback: true,
-  },
-  {
-    id: 'hist-3',
-    driverName: 'AMD Platform Security Processor',
-    provider: 'Advanced Micro Devices, Inc.',
-    fromVersion: '5.22.0.0',
-    toVersion: '5.27.0.0',
-    action: 'updated',
-    timestamp: '2026-11-12T18:40:00Z',
-    canRollback: false,
-  },
-];
+/**
+ * Intentionally empty by default so we NEVER display fake NVIDIA drivers
+ * on an AMD or Intel PC. Populate from real native `.exe` scan or user import.
+ */
+export const INITIAL_DRIVERS: DriverItem[] = [];
+export const INITIAL_UPDATES: DriverUpdateItem[] = [];
+export const INITIAL_UPDATE_HISTORY: UpdateHistoryEntry[] = [];
 
 export const INITIAL_JUNK: JunkCategory[] = [
   {
     id: 'junk-wu',
     name: 'Windows Update Download Cache',
     path: 'C:\\Windows\\SoftwareDistribution\\Download',
-    description: 'Old downloaded Windows 11 update installers already applied to the system.',
-    sizeMB: 2140.5,
-    fileCount: 1842,
+    description: 'Downloaded Windows 11 update installers already applied (measured natively in Desktop .exe).',
+    sizeMB: 0,
+    fileCount: 0,
     risk: 'low',
     selected: true,
     cleaned: false,
@@ -421,9 +75,9 @@ export const INITIAL_JUNK: JunkCategory[] = [
     id: 'junk-ds-temp',
     name: 'DriverStore Temp Staging Files',
     path: 'C:\\Windows\\System32\\DriverStore\\Temp',
-    description: 'Unpacked driver package remnants left after interrupted or completed installs.',
-    sizeMB: 946.2,
-    fileCount: 318,
+    description: 'Unpacked driver staging remnants left after interrupted or completed installs.',
+    sizeMB: 0,
+    fileCount: 0,
     risk: 'low',
     selected: true,
     cleaned: false,
@@ -432,9 +86,9 @@ export const INITIAL_JUNK: JunkCategory[] = [
     id: 'junk-dx',
     name: 'DirectX Shader Cache',
     path: '%LOCALAPPDATA%\\D3DSCache',
-    description: 'Compiled GPU shader binaries rebuilt automatically as needed.',
-    sizeMB: 628.4,
-    fileCount: 412,
+    description: 'Compiled GPU shader binaries rebuilt automatically for your GPU vendor.',
+    sizeMB: 0,
+    fileCount: 0,
     risk: 'low',
     selected: true,
     cleaned: false,
@@ -444,8 +98,8 @@ export const INITIAL_JUNK: JunkCategory[] = [
     name: 'System Crash Dumps & Minidumps',
     path: 'C:\\Windows\\Minidump',
     description: 'Historical memory dump files created during past driver crashes.',
-    sizeMB: 482.0,
-    fileCount: 9,
+    sizeMB: 0,
+    fileCount: 0,
     risk: 'medium',
     selected: false,
     cleaned: false,
@@ -455,21 +109,10 @@ export const INITIAL_JUNK: JunkCategory[] = [
     name: 'User & System Temporary Files',
     path: '%TEMP% & C:\\Windows\\Temp',
     description: 'Transient installer logs and cached runtime artifacts.',
-    sizeMB: 1324.8,
-    fileCount: 5210,
+    sizeMB: 0,
+    fileCount: 0,
     risk: 'low',
     selected: true,
-    cleaned: false,
-  },
-  {
-    id: 'junk-inf-bak',
-    name: 'Orphaned INF Backup Snapshots',
-    path: 'C:\\Windows\\INF\\*.bak',
-    description: 'Legacy setup information backups for removed USB and audio peripherals.',
-    sizeMB: 118.6,
-    fileCount: 76,
-    risk: 'medium',
-    selected: false,
     cleaned: false,
   },
 ];
@@ -480,7 +123,7 @@ export const INITIAL_OPTIMIZATIONS: OptimizationItem[] = [
     name: 'Disable GPU Telemetry Updater at Login',
     category: 'startup',
     impact: 'medium',
-    memorySavedMB: 184,
+    memorySavedMB: 160,
     description: 'Stops background driver update checker from launching automatically on sign-in.',
     enabled: false,
   },
@@ -491,14 +134,14 @@ export const INITIAL_OPTIMIZATIONS: OptimizationItem[] = [
     impact: 'low',
     memorySavedMB: 62,
     description: 'Removes unused printer filter registrations to speed up print spooler boot.',
-    enabled: true,
+    enabled: false,
   },
   {
     id: 'opt-3',
     name: 'Consolidate DriverStore Hardlinks',
     category: 'cache',
     impact: 'high',
-    memorySavedMB: 310,
+    memorySavedMB: 280,
     description: 'Deduplicates shared signed DLL files referenced by multiple OEM driver packages.',
     enabled: false,
   },
@@ -508,33 +151,12 @@ export const INITIAL_OPTIMIZATIONS: OptimizationItem[] = [
     category: 'power',
     impact: 'medium',
     memorySavedMB: 0,
-    description: 'Prevents Wi-Fi 6E and USB4 adapters from dropping links during sleep transitions.',
-    enabled: true,
+    description: 'Prevents Wi-Fi and USB4 adapters from dropping links during sleep transitions.',
+    enabled: false,
   },
 ];
 
-export const INITIAL_RESTORE_POINTS: RestorePoint[] = [
-  {
-    id: 'rp-101',
-    label: 'Weekly Automatic Recovery Checkpoint',
-    type: 'automatic',
-    createdAt: '2026-12-18T08:00:00Z',
-    sizeMB: 1840,
-    driverCount: 12,
-    windowsBuild: 'Windows 11 24H2 (26100.2605)',
-    source: 'local',
-  },
-  {
-    id: 'rp-102',
-    label: 'Before NVIDIA 32.0.15.6614 Update',
-    type: 'pre_removal',
-    createdAt: '2026-12-09T14:20:00Z',
-    sizeMB: 1690,
-    driverCount: 14,
-    windowsBuild: 'Windows 11 24H2 (26100.2454)',
-    source: 'local',
-  },
-];
+export const INITIAL_RESTORE_POINTS: RestorePoint[] = [];
 
 export const INITIAL_SCHEDULES: ScheduleTask[] = [
   {
@@ -546,20 +168,7 @@ export const INITIAL_SCHEDULES: ScheduleTask[] = [
     enabled: true,
     requireApproval: true,
     pendingApproval: true,
-    lastRun: '2026-12-18T09:00:00Z',
-    nextRun: '2026-12-19T09:00:00Z',
-  },
-  {
-    id: 'sch-junk',
-    title: 'Weekly DriverStore Temp Audit',
-    type: 'junk_cleanup',
-    frequency: 'weekly',
-    time: '20:00',
-    enabled: true,
-    requireApproval: true,
-    pendingApproval: false,
-    lastRun: '2026-12-14T20:00:00Z',
-    nextRun: '2026-12-21T20:00:00Z',
+    nextRun: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
   },
   {
     id: 'sch-backup',
@@ -570,72 +179,88 @@ export const INITIAL_SCHEDULES: ScheduleTask[] = [
     enabled: true,
     requireApproval: true,
     pendingApproval: false,
-    lastRun: '2026-12-18T08:00:00Z',
-    nextRun: '2026-12-25T08:00:00Z',
+    nextRun: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
   },
 ];
 
 export const INITIAL_LOGS: ActivityLog[] = [
   {
-    id: 'log-1',
-    timestamp: '2026-12-19T08:02:11Z',
-    category: 'scan',
+    id: 'log-init',
+    timestamp: new Date().toISOString(),
+    category: 'system',
     severity: 'info',
-    title: 'Full DriverStore inventory completed',
-    detail: 'Inspected 12 OEM packages. Found 3 locked drivers, 4 orphaned packages, and 3 superseded versions.',
-  },
-  {
-    id: 'log-2',
-    timestamp: '2026-12-19T08:02:14Z',
-    category: 'scheduler',
-    severity: 'warning',
-    title: 'Daily scan waiting for user approval',
-    detail: 'Scheduled task "Daily Orphaned Driver Scan" paused until confirmed by user policy.',
-  },
-  {
-    id: 'log-3',
-    timestamp: '2026-12-18T08:00:05Z',
-    category: 'backup',
-    severity: 'success',
-    title: 'Automatic recovery checkpoint created',
-    detail: 'Snapshot "Weekly Automatic Recovery Checkpoint" saved locally (1,840 MB).',
-  },
-  {
-    id: 'log-4',
-    timestamp: '2026-12-09T14:22:00Z',
-    category: 'update',
-    severity: 'success',
-    title: 'Updated NVIDIA GeForce RTX 4070 driver',
-    detail: 'Upgraded from 31.0.15.4633 to 32.0.15.6614. Rollback package retained.',
+    title: 'WinSweep initialized without mock drivers',
+    detail: 'Run native scan inside the Windows 11 .exe or import your real pnputil / winsweep-system.json report to inspect actual hardware and drivers.',
   },
 ];
 
-export const INITIAL_NOTIFICATIONS: AppNotification[] = [
-  {
-    id: 'notif-1',
-    timestamp: '2026-12-19T08:02:14Z',
-    category: 'scheduler',
-    title: 'Daily scan ready for approval',
-    message: 'Your scheduled daily driver scan is waiting for your confirmation before running.',
-    read: false,
-    actionTab: 'scheduler',
-  },
-  {
-    id: 'notif-2',
-    timestamp: '2026-12-19T08:02:11Z',
-    category: 'critical',
-    title: '3 stubborn locked drivers detected',
-    message: 'Realtek, Razer, and Corsair packages require elevated force removal and reboot cleanup.',
-    read: false,
-    actionTab: 'drivers',
-  },
-  {
-    id: 'notif-3',
-    timestamp: '2026-12-18T19:40:00Z',
-    category: 'update',
-    title: '2 critical driver updates available',
-    message: 'Intel Wi-Fi 6E AX211 and USB4 Root Router Host updates are ready to review.',
-    read: false,
-    actionTab: 'updates',
-  },
-];
+export const INITIAL_NOTIFICATIONS: AppNotification[] = [];
+
+/**
+ * Dynamically builds vendor-accurate update guidance strictly from the user's
+ * ACTUAL detected/imported drivers and GPU hardware — never recommending NVIDIA on AMD PCs.
+ */
+export function buildUpdatesFromRealDrivers(
+  drivers: DriverItem[],
+  systemInfo: SystemHardwareInfo
+): DriverUpdateItem[] {
+  const results: DriverUpdateItem[] = [];
+  const seenVendors = new Set<string>();
+
+  for (const gpu of systemInfo.gpus) {
+    const v = `${gpu.vendor} ${gpu.name}`.toLowerCase();
+    const isAmd = v.includes('amd') || v.includes('radeon') || v.includes('advanced micro');
+    const isNvidia = v.includes('nvidia') || v.includes('geforce') || v.includes('rtx') || v.includes('gtx');
+    const isIntel = v.includes('intel') || v.includes('arc') || v.includes('iris') || v.includes('uhd');
+    const key = isAmd ? 'gpu-amd' : isNvidia ? 'gpu-nvidia' : isIntel ? 'gpu-intel' : `gpu-${gpu.name}`;
+    if (seenVendors.has(key)) continue;
+    seenVendors.add(key);
+
+    results.push({
+      id: `upd-${key}`,
+      deviceName: gpu.name,
+      provider: isAmd ? 'AMD' : isNvidia ? 'NVIDIA' : isIntel ? 'Intel' : gpu.vendor,
+      className: 'Display',
+      currentVersion: gpu.driverVersion || 'Detected',
+      availableVersion: isAmd
+        ? 'Check AMD Software: Adrenalin Edition'
+        : isNvidia
+        ? 'Check NVIDIA App / Game Ready'
+        : 'Check Official Vendor Release',
+      releaseDate: new Date().toISOString().slice(0, 10),
+      sizeMB: 0,
+      priority: 'recommended',
+      status: 'available',
+      changelog: isAmd
+        ? 'Download latest WHQL driver directly from amd.com/support for your detected AMD Radeon GPU.'
+        : isNvidia
+        ? 'Download latest WHQL driver directly from nvidia.com/drivers for your detected NVIDIA GPU.'
+        : 'Verify the latest WHQL display package directly from your GPU manufacturer.',
+    });
+  }
+
+  // Flag genuinely outdated packages (>= 18 months old) found in the user's real pnputil dump
+  const cutoffYear = new Date().getFullYear() - 2;
+  for (const d of drivers) {
+    if (d.removed) continue;
+    const yearMatch = d.date.match(/(20\d{2})/);
+    const year = yearMatch ? Number(yearMatch[1]) : new Date().getFullYear();
+    if (year <= cutoffYear && results.length < 12) {
+      results.push({
+        id: `upd-drv-${d.id}`,
+        deviceName: `${d.originalName} (${d.className})`,
+        provider: d.provider,
+        className: d.className,
+        currentVersion: d.version,
+        availableVersion: `Newer ${d.provider} release recommended`,
+        releaseDate: d.date,
+        sizeMB: 0,
+        priority: d.risk === 'high' ? 'critical' : 'optional',
+        status: 'available',
+        changelog: `Installed package ${d.infName} dates from ${d.date}. Check ${d.provider} support or Windows Update for a newer signed version.`,
+      });
+    }
+  }
+
+  return results;
+}
