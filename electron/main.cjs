@@ -29,11 +29,11 @@ function createWindow() {
   win.loadFile(indexPath);
 }
 
-function runPowerShell(script, timeoutMs = 45000) {
+function runCmd(file, args, timeoutMs = 45000) {
   return new Promise((resolve) => {
     execFile(
-      'powershell.exe',
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script],
+      file,
+      args,
       { timeout: timeoutMs, maxBuffer: 12 * 1024 * 1024 },
       (err, stdout, stderr) => {
         if (err) {
@@ -46,58 +46,98 @@ function runPowerShell(script, timeoutMs = 45000) {
   });
 }
 
-// Real Windows 11 hardware + DriverStore + bound PnP device + junk size scanner
+function measureFolder(dirPath) {
+  try {
+    if (!dirPath || !fs.existsSync(dirPath)) return { sizeMB: 0, fileCount: 0 };
+    let totalBytes = 0;
+    let fileCount = 0;
+    const stack = [dirPath];
+    while (stack.length > 0 && fileCount < 25000) {
+      const current = stack.pop();
+      let entries;
+      try {
+        entries = fs.readdirSync(current, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        const full = path.join(current, entry.name);
+        if (entry.isDirectory()) {
+          stack.push(full);
+        } else if (entry.isFile()) {
+          try {
+            totalBytes += fs.statSync(full).size;
+            fileCount += 1;
+          } catch {
+            // Skip locked files
+          }
+        }
+      }
+    }
+    return { sizeMB: Math.round((totalBytes / (1024 * 1024)) * 10) / 10, fileCount };
+  } catch {
+    return { sizeMB: 0, fileCount: 0 };
+  }
+}
+
+// Uses pnputil.exe directly and clean read-only PowerShell (NO -ExecutionPolicy Bypass, NO Win32_BaseBoard fingerprinting)
 ipcMain.handle('winsweep:detect-system', async () => {
   if (process.platform !== 'win32') {
     return { ok: false, error: 'Native hardware scan requires Windows 11.' };
   }
 
-  const psScript = `
-    $ErrorActionPreference = 'SilentlyContinue'
-    function Get-FolderStats($p) {
-      if (-not (Test-Path $p)) { return @{ sizeMB = 0; fileCount = 0 } }
-      $items = Get-ChildItem -Path $p -Recurse -File -Force -ErrorAction SilentlyContinue
-      $sum = ($items | Measure-Object -Property Length -Sum).Sum
-      if (-not $sum) { $sum = 0 }
-      return @{ sizeMB = [math]::Round($sum / 1MB, 1); fileCount = @($items).Count }
-    }
-    $os = Get-CimInstance Win32_OperatingSystem
-    $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
-    $board = Get-CimInstance Win32_BaseBoard
-    $gpus = @(Get-CimInstance Win32_VideoController | ForEach-Object {
-      @{ name = $_.Name; driverVersion = $_.DriverVersion; vendor = $_.AdapterCompatibility }
-    })
-    $bound = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | ForEach-Object {
-      (Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName 'DEVPKEY_Device_DriverInfPath' -ErrorAction SilentlyContinue).Data
-    } | Where-Object { $_ -like 'oem*.inf' } | Sort-Object -Unique)
-    $result = @{
-      osName = $os.Caption
-      osBuild = $os.BuildNumber
-      cpu = $cpu.Name
-      motherboard = ("$($board.Manufacturer) $($board.Product)").Trim()
-      gpus = $gpus
-      boundInfs = $bound
-      pnputilText = (pnputil /enum-drivers | Out-String)
-      junkSizes = @{
-        'junk-wu' = Get-FolderStats 'C:\\Windows\\SoftwareDistribution\\Download'
-        'junk-ds-temp' = Get-FolderStats 'C:\\Windows\\System32\\DriverStore\\Temp'
-        'junk-dx' = Get-FolderStats "$env:LOCALAPPDATA\\D3DSCache"
-        'junk-dumps' = Get-FolderStats 'C:\\Windows\\Minidump'
-        'junk-temp' = Get-FolderStats $env:TEMP
-      }
-    }
-    $result | ConvertTo-Json -Depth 5 -Compress
-  `;
+  const pnpRes = await runCmd('pnputil.exe', ['/enum-drivers'], 30000);
+  const pnputilText = pnpRes.ok ? pnpRes.stdout : '';
 
-  const res = await runPowerShell(psScript, 60000);
-  if (!res.ok) return res;
+  const psQuery =
+    "$os = Get-CimInstance Win32_OperatingSystem; " +
+    "$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1; " +
+    "$gpus = @(Get-CimInstance Win32_VideoController | ForEach-Object { @{ name = $_.Name; driverVersion = $_.DriverVersion; vendor = $_.AdapterCompatibility } }); " +
+    "@{ osName = $os.Caption; osBuild = $os.BuildNumber; cpu = $cpu.Name; gpus = $gpus } | ConvertTo-Json -Depth 4 -Compress";
 
-  try {
-    const parsed = JSON.parse(res.stdout);
-    return { ok: true, system: parsed };
-  } catch (e) {
-    return { ok: false, error: 'Failed to parse system scan output: ' + e.message };
+  const infoRes = await runCmd('powershell.exe', ['-NoProfile', '-Command', psQuery], 30000);
+
+  let sys = {
+    osName: 'Windows 11',
+    osBuild: '',
+    cpu: 'Unknown CPU',
+    motherboard: 'Not queried',
+    gpus: [],
+  };
+
+  if (infoRes.ok && infoRes.stdout) {
+    try {
+      const parsed = JSON.parse(infoRes.stdout);
+      sys = {
+        osName: parsed.osName || 'Windows 11',
+        osBuild: parsed.osBuild || '',
+        cpu: parsed.cpu || 'Unknown CPU',
+        motherboard: 'Not queried',
+        gpus: Array.isArray(parsed.gpus) ? parsed.gpus : [],
+      };
+    } catch {
+      // Keep fallback metadata
+    }
   }
+
+  const localAppData = process.env.LOCALAPPDATA || '';
+  const tempDir = process.env.TEMP || '';
+
+  return {
+    ok: true,
+    system: {
+      ...sys,
+      pnputilText,
+      boundInfs: [],
+      junkSizes: {
+        'junk-wu': measureFolder('C:\\Windows\\SoftwareDistribution\\Download'),
+        'junk-ds-temp': measureFolder('C:\\Windows\\System32\\DriverStore\\Temp'),
+        'junk-dx': measureFolder(path.join(localAppData, 'D3DSCache')),
+        'junk-dumps': measureFolder('C:\\Windows\\Minidump'),
+        'junk-temp': measureFolder(tempDir),
+      },
+    },
+  };
 });
 
 ipcMain.handle('winsweep:scan-native', async () => {
@@ -105,15 +145,8 @@ ipcMain.handle('winsweep:scan-native', async () => {
   if (!fs.existsSync(engine)) {
     return { ok: false, error: 'winsweep-engine.exe not bundled at ' + engine };
   }
-  return new Promise((resolve) => {
-    execFile(engine, [], { timeout: 30000 }, (err, stdout, stderr) => {
-      if (err) {
-        resolve({ ok: false, error: stderr || err.message });
-        return;
-      }
-      resolve({ ok: true, output: stdout.trim() });
-    });
-  });
+  const res = await runCmd(engine, [], 30000);
+  return res.ok ? { ok: true, output: res.stdout } : { ok: false, error: res.error };
 });
 
 ipcMain.handle('winsweep:remove-native', async (_event, { infName, execute }) => {
@@ -127,21 +160,19 @@ ipcMain.handle('winsweep:remove-native', async (_event, { infName, execute }) =>
   }
   const args = ['--remove', safeInf];
   if (execute) args.push('--execute');
-  return new Promise((resolve) => {
-    execFile(engine, args, { timeout: 60000 }, (err, stdout, stderr) => {
-      if (err) {
-        resolve({ ok: false, error: stderr || err.message });
-        return;
-      }
-      resolve({ ok: true, output: stdout.trim() });
-    });
-  });
+  const res = await runCmd(engine, args, 60000);
+  return res.ok ? { ok: true, output: res.stdout } : { ok: false, error: res.error };
 });
 
 ipcMain.handle('winsweep:create-restore-point', async (_event, label) => {
   const safeLabel = String(label || 'WinSweep Driver Backup').replace(/["'`$]/g, '').slice(0, 80);
-  const res = await runPowerShell(
-    `Enable-ComputerRestore -Drive "$env:SystemDrive\\"; Checkpoint-Computer -Description "${safeLabel}" -RestorePointType "DEVICE_DRIVER_INSTALL"`,
+  const res = await runCmd(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-Command',
+      `Checkpoint-Computer -Description "${safeLabel}" -RestorePointType "DEVICE_DRIVER_INSTALL"`,
+    ],
     60000
   );
   return res.ok ? { ok: true } : { ok: false, error: res.error };

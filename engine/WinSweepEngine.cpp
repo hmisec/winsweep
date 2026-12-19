@@ -9,15 +9,15 @@
 
 #include <filesystem>
 #include <iostream>
-#include <sstream>
-#include <chrono>
-#include <algorithm>
+#include <string>
+#include <vector>
 
 #include "DriverStoreCleaner.hpp"
 
 #pragma comment(lib, "setupapi.lib")
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "srclient.lib")
 
 namespace fs = std::filesystem;
 
@@ -39,27 +39,15 @@ static bool is_elevated_admin() {
 }
 
 bool RestorePointManager::create_restore_point(const std::wstring& description, int64_t& out_seq_num) {
-    HMODULE sr_client = LoadLibraryW(L"srclient.dll");
-    if (!sr_client) return false;
-
-    using FnSetRestorePoint = BOOL(WINAPI*)(PRESTOREPOINTINFOW, PSTATEMGRSTATUS);
-    auto set_restore_point = reinterpret_cast<FnSetRestorePoint>(
-        GetProcAddress(sr_client, "SRSetRestorePointW"));
-
-    if (!set_restore_point) {
-        FreeLibrary(sr_client);
-        return false;
-    }
-
+    // Direct static import from srclient.lib (no dynamic LoadLibrary/GetProcAddress)
     RESTOREPOINTINFOW rp_info{};
     rp_info.dwEventType = BEGIN_SYSTEM_CHANGE;
     rp_info.dwRestorePtType = DEVICE_DRIVER_INSTALL;
     wcsncpy_s(rp_info.szDescription, description.c_str(), MAX_DESC_W - 1);
 
     STATEMGRSTATUS status{};
-    BOOL ok = set_restore_point(&rp_info, &status);
+    BOOL ok = SRSetRestorePointW(&rp_info, &status);
     if (!ok || status.nStatus != ERROR_SUCCESS) {
-        FreeLibrary(sr_client);
         return false;
     }
 
@@ -67,9 +55,7 @@ bool RestorePointManager::create_restore_point(const std::wstring& description, 
 
     rp_info.dwEventType = END_SYSTEM_CHANGE;
     rp_info.llSequenceNumber = out_seq_num;
-    set_restore_point(&rp_info, &status);
-
-    FreeLibrary(sr_client);
+    SRSetRestorePointW(&rp_info, &status);
     return status.nStatus == ERROR_SUCCESS;
 }
 
@@ -143,6 +129,7 @@ CleanupResult DriverStoreCleaner::remove_package(const DriverPackage& pkg, bool 
     DWORD flags = force_uninstall ? SUOI_FORCEDELETE : 0;
     if (!SetupUninstallOEMInfW(pkg.inf_name.c_str(), flags, nullptr)) {
         result.win32_error = GetLastError();
+        // Run pnputil transparently (no SW_HIDE stealth window flag)
         std::wstring cmd = L"/delete-driver " + pkg.inf_name +
                            (force_uninstall ? L" /uninstall /force" : L" /uninstall");
         SHELLEXECUTEINFOW sei{};
@@ -150,7 +137,7 @@ CleanupResult DriverStoreCleaner::remove_package(const DriverPackage& pkg, bool 
         sei.fMask = SEE_MASK_NOCLOSEPROCESS;
         sei.lpFile = L"pnputil.exe";
         sei.lpParameters = cmd.c_str();
-        sei.nShow = SW_HIDE;
+        sei.nShow = SW_SHOWMINNOACTIVE;
 
         if (!ShellExecuteExW(&sei) || !sei.hProcess) {
             result.success = false;
@@ -207,6 +194,10 @@ int wmain(int argc, wchar_t* argv[]) {
 
     for (int i = 1; i < argc; ++i) {
         std::wstring arg = argv[i];
+        if (arg == L"--version") {
+            std::wcout << L"WinSweep DriverStore Engine 1.0.0\n";
+            return 0;
+        }
         if (arg == L"--execute") execute = true;
         else if (arg == L"--no-restore-point") create_rp = false;
         else if (arg == L"--remove" && i + 1 < argc) target_inf = argv[++i];

@@ -7,7 +7,7 @@ export interface EngineSourceFile {
   content: string;
 }
 
-export const POWERSHELL_SYSTEM_EXPORT_CMD = `$out = @{ System = @{ osName = (Get-CimInstance Win32_OperatingSystem).Caption; osBuild = (Get-CimInstance Win32_OperatingSystem).BuildNumber; cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name; motherboard = ((Get-CimInstance Win32_BaseBoard).Manufacturer + " " + (Get-CimInstance Win32_BaseBoard).Product).Trim(); gpus = @(Get-CimInstance Win32_VideoController | ForEach-Object { @{ name = $_.Name; driverVersion = $_.DriverVersion; vendor = $_.AdapterCompatibility } }) }; boundInfs = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | ForEach-Object { (Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName 'DEVPKEY_Device_DriverInfPath' -ErrorAction SilentlyContinue).Data } | Where-Object { $_ -like 'oem*.inf' } | Sort-Object -Unique); pnputilText = (pnputil /enum-drivers | Out-String) }; $out | ConvertTo-Json -Depth 5 | Out-File "$env:USERPROFILE\\Desktop\\winsweep-system.json" -Encoding utf8; Write-Host "Saved to Desktop\\winsweep-system.json" -ForegroundColor Green`;
+export const POWERSHELL_SYSTEM_EXPORT_CMD = `$out = @{ System = @{ osName = (Get-CimInstance Win32_OperatingSystem).Caption; osBuild = (Get-CimInstance Win32_OperatingSystem).BuildNumber; cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name; gpus = @(Get-CimInstance Win32_VideoController | ForEach-Object { @{ name = $_.Name; driverVersion = $_.DriverVersion; vendor = $_.AdapterCompatibility } }) }; pnputilText = (pnputil /enum-drivers | Out-String) }; $out | ConvertTo-Json -Depth 4 | Out-File "$env:USERPROFILE\\Desktop\\winsweep-system.json" -Encoding utf8; Write-Host "Saved to Desktop\\winsweep-system.json" -ForegroundColor Green`;
 
 export const CPP_ENGINE_FILES: EngineSourceFile[] = [
   {
@@ -109,23 +109,18 @@ static bool is_elevated_admin() {
 }
 
 bool RestorePointManager::create_restore_point(const std::wstring& description, int64_t& out_seq_num) {
-    HMODULE sr_client = LoadLibraryW(L"srclient.dll");
-    if (!sr_client) return false;
-    using FnSetRestorePoint = BOOL(WINAPI*)(PRESTOREPOINTINFOW, PSTATEMGRSTATUS);
-    auto set_restore_point = reinterpret_cast<FnSetRestorePoint>(GetProcAddress(sr_client, "SRSetRestorePointW"));
-    if (!set_restore_point) { FreeLibrary(sr_client); return false; }
+    // Direct static import from srclient.lib (no dynamic LoadLibrary/GetProcAddress)
     RESTOREPOINTINFOW rp_info{};
     rp_info.dwEventType = BEGIN_SYSTEM_CHANGE;
     rp_info.dwRestorePtType = DEVICE_DRIVER_INSTALL;
     wcsncpy_s(rp_info.szDescription, description.c_str(), MAX_DESC_W - 1);
     STATEMGRSTATUS status{};
-    BOOL ok = set_restore_point(&rp_info, &status);
-    if (!ok || status.nStatus != ERROR_SUCCESS) { FreeLibrary(sr_client); return false; }
+    BOOL ok = SRSetRestorePointW(&rp_info, &status);
+    if (!ok || status.nStatus != ERROR_SUCCESS) return false;
     out_seq_num = status.llSequenceNumber;
     rp_info.dwEventType = END_SYSTEM_CHANGE;
     rp_info.llSequenceNumber = out_seq_num;
-    set_restore_point(&rp_info, &status);
-    FreeLibrary(sr_client);
+    SRSetRestorePointW(&rp_info, &status);
     return status.nStatus == ERROR_SUCCESS;
 }
 
@@ -195,7 +190,7 @@ CleanupResult DriverStoreCleaner::remove_package(const DriverPackage& pkg, bool 
         sei.fMask = SEE_MASK_NOCLOSEPROCESS;
         sei.lpFile = L"pnputil.exe";
         sei.lpParameters = cmd.c_str();
-        sei.nShow = SW_HIDE;
+        sei.nShow = SW_SHOWMINNOACTIVE;
         if (!ShellExecuteExW(&sei) || !sei.hProcess) {
             result.message = L"Failed to execute pnputil.";
             return result;
@@ -272,22 +267,26 @@ int wmain(int argc, wchar_t* argv[]) {
     description: 'Build script for MSVC / Windows 11 SDK producing a fast native x64 binary.',
     content: `cmake_minimum_required(VERSION 3.24)
 project(WinSweepEngine LANGUAGES CXX)
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-add_executable(winsweep-engine WinSweepEngine.cpp DriverStoreCleaner.hpp)
-target_compile_definitions(winsweep-engine PRIVATE UNICODE _UNICODE)
-target_compile_options(winsweep-engine PRIVATE /W4 /O2 /permissive-)
-target_link_libraries(winsweep-engine PRIVATE setupapi advapi32 shell32)
-set_target_properties(winsweep-engine PROPERTIES
-    LINK_FLAGS "/MANIFESTUAC:\\"level='requireAdministrator' uiAccess='false'\\""
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
+
+add_executable(winsweep-engine
+    WinSweepEngine.cpp
+    DriverStoreCleaner.hpp
+    version.rc
 )
+
+target_compile_definitions(winsweep-engine PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+target_compile_options(winsweep-engine PRIVATE /W3 /O2 /EHsc)
+target_link_libraries(winsweep-engine PRIVATE setupapi advapi32 shell32 srclient)
 `,
   },
   {
     name: 'Scan-My-PC.ps1',
     language: 'powershell',
-    description: 'Read-only PowerShell script that exports your real Windows 11 hardware (CPU/GPU/Board) + pnputil DriverStore list to JSON.',
+    description: 'Read-only PowerShell script that exports your real Windows 11 hardware (CPU/GPU) + pnputil DriverStore list to JSON.',
     content: `# Run in PowerShell on Windows 11 (read-only, modifies nothing)
 ${POWERSHELL_SYSTEM_EXPORT_CMD}
 `,
