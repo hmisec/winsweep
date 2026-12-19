@@ -1,0 +1,151 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.language is string && data.language.size() >= 2 && data.language.size() <= 10
+        && data.theme in ['fluent', 'graphite', 'sage', 'copper', 'nordic']
+        && data.darkMode is bool
+        && data.density in ['comfortable', 'compact']
+        && data.autoBackupEnabled is bool
+        && data.autoRestoreBeforeDelete is bool
+        && data.voiceRemindersEnabled is bool
+        && (data.voiceRate is number) && data.voiceRate >= 0.5 && data.voiceRate <= 2.0
+        && data.defaultPreset in ['minimum', 'recommended', 'standard']
+        && (data.totalReclaimedMB is number) && data.totalReclaimedMB >= 0
+        && (data.removedDriverCount is number) && data.removedDriverCount >= 0
+        && (data.scanCount is number) && data.scanCount >= 0
+        && data.lastScanAt is string && data.lastScanAt.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudBackup(data, userId) {
+      return data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 120
+        && (data.totalReclaimedMB is number) && data.totalReclaimedMB >= 0
+        && (data.removedDriverCount is number) && data.removedDriverCount >= 0
+        && (data.restorePointCount is number) && data.restorePointCount >= 0
+        && (data.scheduleCount is number) && data.scheduleCount >= 0
+        && (data.updateHistoryCount is number) && data.updateHistoryCount >= 0
+        && data.summaryNote is string && data.summaryNote.size() <= 200
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && incoming().keys().hasAll([
+          'ownerId', 'language', 'theme', 'darkMode', 'density',
+          'autoBackupEnabled', 'autoRestoreBeforeDelete', 'voiceRemindersEnabled',
+          'voiceRate', 'defaultPreset', 'totalReclaimedMB', 'removedDriverCount',
+          'scanCount', 'lastScanAt', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'ownerId', 'language', 'theme', 'darkMode', 'density',
+          'autoBackupEnabled', 'autoRestoreBeforeDelete', 'voiceRemindersEnabled',
+          'voiceRate', 'defaultPreset', 'totalReclaimedMB', 'removedDriverCount',
+          'scanCount', 'lastScanAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'language', 'theme', 'darkMode', 'density',
+          'autoBackupEnabled', 'autoRestoreBeforeDelete', 'voiceRemindersEnabled',
+          'voiceRate', 'defaultPreset', 'totalReclaimedMB', 'removedDriverCount',
+          'scanCount', 'lastScanAt', 'updatedAt'
+        ]);
+
+      allow delete: if isVerified() && isOwner(userId) && isValidId(userId);
+
+      match /backups/{backupId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(backupId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(backupId)
+          && incoming().keys().hasAll([
+            'ownerId', 'label', 'totalReclaimedMB', 'removedDriverCount',
+            'restorePointCount', 'scheduleCount', 'updateHistoryCount',
+            'summaryNote', 'createdAt', 'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'ownerId', 'label', 'totalReclaimedMB', 'removedDriverCount',
+            'restorePointCount', 'scheduleCount', 'updateHistoryCount',
+            'summaryNote', 'createdAt', 'updatedAt'
+          ])
+          && isValidCloudBackup(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(backupId)
+          && isValidCloudBackup(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'label', 'totalReclaimedMB', 'removedDriverCount',
+            'restorePointCount', 'scheduleCount', 'updateHistoryCount',
+            'summaryNote', 'updatedAt'
+          ]);
+
+        allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(backupId);
+      }
+    }
+  }
+}

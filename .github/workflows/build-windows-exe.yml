@@ -1,0 +1,60 @@
+name: Build Windows 11 EXE
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install web dependencies
+        run: npm install
+
+      - name: Build frontend bundle for desktop (.exe)
+        run: npx vite build --base=./
+
+      - name: Configure and compile native C++20 engine (winsweep-engine.exe)
+        run: |
+          cmake -S engine -B engine/build -A x64
+          cmake --build engine/build --config Release
+
+      - name: Install Electron & electron-builder
+        run: npm install --no-save electron electron-builder
+
+      - name: Package Windows Installer & Portable .exe
+        run: npx electron-builder --config electron-builder.json --win --x64 --publish never
+
+      - name: Upload standalone C++ engine artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: winsweep-engine-exe
+          path: engine/build/Release/winsweep-engine.exe
+
+      - name: Upload Windows App Installer & Portable .exe artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinSweep-Driver-Studio-Windows-EXE
+          path: |
+            release/*.exe
+
+      - name: Publish GitHub Release on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/*.exe
+            engine/build/Release/winsweep-engine.exe

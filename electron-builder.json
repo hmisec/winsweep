@@ -1,0 +1,38 @@
+{
+  "appId": "com.winsweep.driverstudio",
+  "productName": "WinSweep Driver Studio",
+  "directories": {
+    "output": "release"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/**/*"
+  ],
+  "extraResources": [
+    {
+      "from": "engine/build/Release/winsweep-engine.exe",
+      "to": "engine/winsweep-engine.exe"
+    }
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ],
+    "artifactName": "${productName}-${version}-${arch}.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true
+  },
+  "portable": {
+    "artifactName": "WinSweep-Driver-Studio-Portable.exe"
+  }
+}

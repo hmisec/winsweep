@@ -1,0 +1,208 @@
+export type LanguageCode =
+  | 'en'
+  | 'tr'
+  | 'es'
+  | 'de'
+  | 'fr'
+  | 'pt'
+  | 'ru'
+  | 'zh'
+  | 'ja'
+  | 'ko'
+  | 'ar'
+  | 'hi'
+  | 'it';
+
+export type ThemePreset = 'fluent' | 'graphite' | 'sage' | 'copper' | 'nordic';
+
+export type DriverStatus = 'orphaned' | 'superseded' | 'locked' | 'active' | 'missing_update';
+
+export type RiskLevel = 'low' | 'medium' | 'high';
+
+export type SelectionPreset = 'minimum' | 'recommended' | 'standard';
+
+export type NavTab =
+  | 'dashboard'
+  | 'drivers'
+  | 'updates'
+  | 'cleanup'
+  | 'backups'
+  | 'reports'
+  | 'scheduler'
+  | 'engine'
+  | 'logs'
+  | 'settings';
+
+export interface DriverItem {
+  id: string;
+  infName: string; // e.g. oem42.inf
+  originalName: string; // e.g. nv_dispi.inf
+  provider: string;
+  className: string;
+  version: string;
+  date: string;
+  sizeMB: number;
+  status: DriverStatus;
+  risk: RiskLevel;
+  locked: boolean;
+  lockReason?: string;
+  driverStorePath: string;
+  signedBy: string;
+  leftoverFiles: string[];
+  registryKeys: string[];
+  description: string;
+  hardwareId: string;
+  removed?: boolean;
+  removedAt?: string;
+}
+
+export interface DriverUpdateItem {
+  id: string;
+  deviceName: string;
+  provider: string;
+  className: string;
+  currentVersion: string;
+  availableVersion: string;
+  previousVersion?: string;
+  releaseDate: string;
+  sizeMB: number;
+  priority: 'recommended' | 'optional' | 'critical';
+  status: 'available' | 'missing' | 'installed' | 'rolled_back';
+  changelog: string;
+  installedAt?: string;
+}
+
+export interface UpdateHistoryEntry {
+  id: string;
+  driverName: string;
+  provider: string;
+  fromVersion: string;
+  toVersion: string;
+  action: 'updated' | 'installed' | 'rolled_back';
+  timestamp: string;
+  canRollback: boolean;
+}
+
+export interface JunkCategory {
+  id: string;
+  name: string;
+  path: string;
+  description: string;
+  sizeMB: number;
+  fileCount: number;
+  risk: RiskLevel;
+  selected: boolean;
+  cleaned: boolean;
+  lastCleaned?: string;
+}
+
+export interface OptimizationItem {
+  id: string;
+  name: string;
+  category: 'startup' | 'service' | 'cache' | 'power';
+  impact: 'high' | 'medium' | 'low';
+  memorySavedMB: number;
+  description: string;
+  enabled: boolean;
+}
+
+export interface RestorePoint {
+  id: string;
+  label: string;
+  type: 'manual' | 'automatic' | 'pre_removal';
+  createdAt: string;
+  sizeMB: number;
+  driverCount: number;
+  windowsBuild: string;
+  source: 'local' | 'cloud';
+}
+
+export interface ScheduleTask {
+  id: string;
+  title: string;
+  type: 'daily_scan' | 'driver_audit' | 'junk_cleanup' | 'backup_check';
+  frequency: 'daily' | 'weekly' | 'monthly';
+  time: string;
+  enabled: boolean;
+  requireApproval: boolean;
+  pendingApproval: boolean;
+  lastRun?: string;
+  nextRun: string;
+}
+
+export interface ActivityLog {
+  id: string;
+  timestamp: string;
+  category: 'scan' | 'removal' | 'update' | 'cleanup' | 'backup' | 'scheduler' | 'sync' | 'ai' | 'system';
+  severity: 'info' | 'warning' | 'critical' | 'success';
+  title: string;
+  detail: string;
+}
+
+export interface AppNotification {
+  id: string;
+  timestamp: string;
+  category: 'critical' | 'update' | 'scheduler' | 'backup' | 'system';
+  title: string;
+  message: string;
+  read: boolean;
+  actionTab?: NavTab;
+}
+
+export interface WidgetConfig {
+  id: 'disk' | 'scan' | 'restore' | 'schedule' | 'optimization' | 'alerts';
+  visible: boolean;
+  order: number;
+}
+
+export interface AIRecommendation {
+  summary: string;
+  safetyVerdict: 'safe' | 'caution' | 'critical';
+  recommendedOrder: string[];
+  priorityInfs: string[];
+  warnings: string[];
+  optimizationTip: string;
+  generatedAt: string;
+}
+
+export interface AIDriverExplanation {
+  purpose: string;
+  removalRisk: 'low' | 'medium' | 'high';
+  lockedReason: string;
+  commandAdvice: string;
+  recommendation: string;
+}
+
+export interface AppSettings {
+  language: LanguageCode;
+  darkMode: boolean;
+  theme: ThemePreset;
+  density: 'comfortable' | 'compact';
+  autoBackupEnabled: boolean;
+  autoRestoreBeforeDelete: boolean;
+  cloudSyncEnabled: boolean;
+  offlineMode: boolean;
+  voiceRemindersEnabled: boolean;
+  voiceRate: number;
+  browserNotificationsEnabled: boolean;
+  notifyCritical: boolean;
+  notifyUpdates: boolean;
+  notifyScheduler: boolean;
+  notifyBackup: boolean;
+  defaultPreset: SelectionPreset;
+  widgets: WidgetConfig[];
+  widgetDockOpen: boolean;
+}
+
+export interface WorkspaceSnapshot {
+  settings: AppSettings;
+  lastScanAt: string;
+  scanCount: number;
+  totalReclaimedMB: number;
+  removedDriverCount: number;
+  restorePoints: RestorePoint[];
+  schedules: ScheduleTask[];
+  updateHistory: UpdateHistoryEntry[];
+  activityLogs: ActivityLog[];
+  updatedAt?: string;
+}

@@ -1,0 +1,84 @@
+{
+  "entities": {
+    "UserWorkspaceProfile": {
+      "title": "User Workspace Profile",
+      "description": "Synced preferences and maintenance totals for a WinSweep Driver Studio user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "language": { "type": "string", "minLength": 2, "maxLength": 10 },
+        "theme": { "type": "string", "enum": ["fluent", "graphite", "sage", "copper", "nordic"] },
+        "darkMode": { "type": "boolean" },
+        "density": { "type": "string", "enum": ["comfortable", "compact"] },
+        "autoBackupEnabled": { "type": "boolean" },
+        "autoRestoreBeforeDelete": { "type": "boolean" },
+        "voiceRemindersEnabled": { "type": "boolean" },
+        "voiceRate": { "type": "number" },
+        "defaultPreset": { "type": "string", "enum": ["minimum", "recommended", "standard"] },
+        "totalReclaimedMB": { "type": "number" },
+        "removedDriverCount": { "type": "number" },
+        "scanCount": { "type": "number" },
+        "lastScanAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "language",
+        "theme",
+        "darkMode",
+        "density",
+        "autoBackupEnabled",
+        "autoRestoreBeforeDelete",
+        "voiceRemindersEnabled",
+        "voiceRate",
+        "defaultPreset",
+        "totalReclaimedMB",
+        "removedDriverCount",
+        "scanCount",
+        "lastScanAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudBackupSnapshot": {
+      "title": "Cloud Backup Snapshot",
+      "description": "Metadata snapshot summarizing a user's backed up restore points, schedules, and logs.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "totalReclaimedMB": { "type": "number" },
+        "removedDriverCount": { "type": "number" },
+        "restorePointCount": { "type": "number" },
+        "scheduleCount": { "type": "number" },
+        "updateHistoryCount": { "type": "number" },
+        "summaryNote": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "label",
+        "totalReclaimedMB",
+        "removedDriverCount",
+        "restorePointCount",
+        "scheduleCount",
+        "updateHistoryCount",
+        "summaryNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspaceProfile" },
+      "description": "Private synced workspace settings and maintenance counters scoped strictly to the authenticated owner."
+    },
+    "/users/{userId}/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/CloudBackupSnapshot" },
+      "description": "User-owned cloud backup snapshot metadata records."
+    }
+  }
+}

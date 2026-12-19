@@ -1,0 +1,6 @@
+{
+  "name": "WinSweep Driver Studio",
+  "description": "Windows 11 driver cleaner, C++ engine toolkit, update manager, restore points, and system maintenance studio with AI recommendations and optional cloud sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
