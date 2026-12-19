@@ -231,6 +231,49 @@ async function startServer() {
       },
       appType: 'spa',
     });
+    if (disableHmr) {
+      // Vite 8's /@vite/client unconditionally opens an HMR WebSocket even when hmr/ws are false.
+      // Serve a compatible no-WebSocket client shim preserving style injection and HMR stubs.
+      app.get('/@vite/client', (_req: Request, res: Response) => {
+        res.type('application/javascript').send(`
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function updateStyle(id, content) {
+  let style = document.querySelector('style[data-vite-dev-id="' + CSS.escape(id) + '"]');
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    document.head.appendChild(style);
+  }
+  style.textContent = content;
+}
+export function removeStyle(id) {
+  const style = document.querySelector('style[data-vite-dev-id="' + CSS.escape(id) + '"]');
+  if (style) style.remove();
+}
+export function injectQuery(url, queryToInject) {
+  if (!url || (url[0] !== '.' && url[0] !== '/')) return url;
+  const [pathname, searchAndHash = ''] = url.split('?');
+  const [search, hash] = searchAndHash.split('#');
+  const nextSearch = search ? search + '&' + queryToInject : queryToInject;
+  return pathname + '?' + nextSearch + (hash ? '#' + hash : '');
+}
+export class ErrorOverlay extends HTMLElement {}
+`);
+      });
+    }
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
