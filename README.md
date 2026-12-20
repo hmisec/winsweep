@@ -1,37 +1,90 @@
 # WinSweep Driver Studio
 
-Windows 11 DriverStore cleaner, orphaned CLSID/COM registry cleaner, update manager, restore point toolkit, and maintenance studio.
+**WinSweep Driver Studio** is an open-source Windows 11 maintenance utility designed to help users safely inspect and clean stale DriverStore packages, orphaned CLSID/COM registry entries left behind by uninstalled drivers, temporary driver caches, and restore point workflows.
 
-## GitHub'dan İndirme (Temiz & Şeffaf Paketler)
+> Licensed under the [MIT License](LICENSE).
 
-Bu depo push edildiğinde **GitHub Actions** otomatik olarak Windows 11 için derler:
+## Purpose & Features
 
-1. Bu uygulamayı **GitHub** panelinden kendi GitHub deponuza gönderin.
-2. GitHub'da deponuzun **Actions** sekmesini açın.
-3. **Build Windows 11 EXE** iş akışı tamamlandığında **Artifacts** bölümünden **`WinSweep-Driver-Studio-Windows`** paketini indirin:
-   - **`WinSweep-Driver-Studio-Win64.zip`** → Önerilen şeffaf klasör paketi (`%TEMP%` açıcı içermez; klasörü çıkarıp doğrudan çalıştırabilirsiniz)
-   - **`WinSweep-Driver-Studio-Setup.exe`** → Kullanıcı bazlı kurulum dosyası
-   - **`SHA256SUMS.txt`** → Dosya bütünlük doğrulama özetleri
+- **DriverStore Manager**: Enumerates installed third-party driver packages using Windows' official `pnputil.exe`, highlights active/bound and critical device classes, omits `/force` by default, and requires explicit user confirmation before removal.
+- **Orphaned CLSID / COM Registry Cleaner**: Scans strictly allowlisted `HKLM` GUID paths (`CLSID`, `Interface`, `TypeLib`, `AppID`), skips core Windows runtime binaries, cross-checks installed driver packages, exports and verifies a `.reg` backup before any deletion (aborting if backup verification fails), and provides in-app backup restore.
+- **System Protection & Maintenance Toolkit**: Opens the official Windows 11 System Protection dialog (`SystemPropertiesProtection.exe`), tracks cleanup categories with clear explanations, manages schedules and activity logs, and supports 13 languages and 12 light/dark themes.
+- **Optional Web & Desktop Modes**: Runs as a local Windows 11 Electron desktop application or as a Vite/React web interface with manual `.json`/`.reg`/`.txt` import and export.
 
-## İsteğe Bağlı Windows Authenticode Dijital İmzalama
+## Security & Transparency Principles
 
-GitHub deponuzda **Settings → Secrets and variables → Actions** altına aşağıdaki gizli değişkenleri eklerseniz `.exe` çıktıları otomatik olarak SHA-256 zaman damgasıyla imzalanır ve `Get-AuthenticodeSignature` ile doğrulanır:
+- **Electron Hardening**: Runs with `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`, authorized local-frame IPC sender checks, and blocked external navigation/popups/webviews.
+- **No Hidden PowerShell or Arbitrary Commands**: The desktop runtime spawns only explicit `execFile` calls to built-in Windows utilities (`pnputil.exe`, `reg.exe`, `SystemPropertiesProtection.exe`) with strict input validation and zero `powershell.exe` execution.
+- **Transparent Packaging**: Built with standard ASAR packaging (`nsis` installer and `zip` folder bundle). No self-extracting `%TEMP%` portable wrapper, obfuscation, or anti-analysis techniques are used.
+- **Reproducible CI Builds**: GitHub Actions builds strictly from `bun.lock` with pinned tool versions (`Bun 1.4.5`, `Electron 35.7.5`, `electron-builder 26.18.0`) and generates verified `SHA256SUMS.txt` checksums.
 
-- `WINDOWS_CERT_PFX_BASE64` → Base64 kodlanmış `.pfx` kod imzalama sertifikası
-- `WINDOWS_CERT_PASSWORD` → Sertifika parolası
-- `WINDOWS_TIMESTAMP_URL` → *(İsteğe bağlı)* Zaman damgası sunucusu (varsayılan: DigiCert)
+## Build from Source (Local)
 
-Bu değişkenler tanımlı değilse build işlemi normal şekilde **imzasız** olarak tamamlanır.
+### Prerequisites
+- [Node.js 22+](https://nodejs.org/)
+- [Bun 1.4.5+](https://bun.sh/) (matching `bun.lock`)
 
-## Antivirüs Uyarıları Hakkında Önemli Not
+### 1. Install Dependencies
+```bash
+bun install --frozen-lockfile
+```
 
-Bu projede **hiçbir zararlı yazılım, keylogger, anti-VM, gizleme veya spyware kodu yoktur**. Masaüstü paketinde `powershell.exe` çağrıları, `%TEMP%` açıcı `portable` hedefi ve varsayılan `/force` parametresi kaldırılmıştır.
+### 2. Run in Development Mode
+```bash
+bun run dev
+```
 
-Ücretli bir **EV/OV Kod İmzalama Sertifikası** olmadan derlenen imzasız Electron/Chromium `.exe` dosyaları bazı antivirüs motorlarında **yanlış pozitif (false-positive)** verebilir. Güvenli kullanım için:
+### 3. Type Check & Build Frontend
+```bash
+bun run lint
+bunx vite build --base=./
+```
 
-- `Setup.exe` yerine **`WinSweep-Driver-Studio-Win64.zip`** paketini tercih edebilir ve `SHA256SUMS.txt` ile doğrulayabilirsiniz.
-- Kendi kod imzalama sertifikanızı GitHub Secrets'a ekleyerek imzalı sürüm üretebilirsiniz.
-- Uygulamayı yerelde de çalıştırabilirsiniz:
-  ```bash
-  bun install --frozen-lockfile && bun run dev
-  ```
+### 4. Validate Electron Scripts & Package for Windows 11
+```bash
+node --check electron/main.cjs
+node --check electron/preload.cjs
+npx electron-builder --projectDir . --config electron-builder.json --win --x64 --publish never -c.electronVersion=35.7.5
+```
+Packaged outputs are written to `release/`:
+- `WinSweep-Driver-Studio-Win64.zip` *(recommended transparent folder bundle)*
+- `WinSweep-Driver-Studio-Setup.exe` *(per-user NSIS installer)*
+
+## Automated GitHub Actions Build
+
+Every push to `main`/`master`, tag `v*`, or manual trigger (`workflow_dispatch`) runs `.github/workflows/build-windows-exe.yml`:
+
+1. Installs dependencies strictly from `bun.lock`.
+2. Runs TypeScript verification (`bun run lint`), frontend build (`bunx vite build --base=./`), and Electron syntax checks.
+3. Packages `WinSweep-Driver-Studio-Win64.zip` and `WinSweep-Driver-Studio-Setup.exe` using pinned `electron-builder` in an isolated temporary directory.
+4. Optionally signs `.exe` outputs with Windows Authenticode when repository secrets are configured, then verifies every signature with `Get-AuthenticodeSignature`.
+5. Generates and verifies `SHA256SUMS.txt` for all built artifacts and uploads them as the **`WinSweep-Driver-Studio-Windows`** workflow artifact.
+
+## Integrity Verification (`SHA256SUMS.txt`)
+
+After downloading **`WinSweep-Driver-Studio-Windows`** from GitHub Actions, verify the checksums in PowerShell before running:
+
+```powershell
+Get-FileHash .\WinSweep-Driver-Studio-Win64.zip -Algorithm SHA256
+Get-FileHash .\WinSweep-Driver-Studio-Setup.exe -Algorithm SHA256
+```
+
+Compare each hash with the corresponding line in `SHA256SUMS.txt`.
+
+## Code Signing Policy
+
+- Official Authenticode signing is **optional** in GitHub Actions and activates automatically when the following repository secrets are set:
+  - `WINDOWS_CERT_PFX_BASE64`: Base64-encoded `.pfx` code signing certificate
+  - `WINDOWS_CERT_PASSWORD`: Password for the `.pfx` certificate
+  - `WINDOWS_TIMESTAMP_URL`: *(Optional)* RFC 3161 timestamp server URL (defaults to DigiCert)
+- When no certificate secrets are provided, the workflow transparently produces unsigned builds with verified `SHA256SUMS.txt` checksums. Unsigned Electron binaries may trigger Windows SmartScreen or heuristic antivirus warnings.
+- This repository is open-source under the **MIT License** and structured cleanly for [SignPath Foundation](https://signpath.org/) open-source code signing review.
+
+## Türkçe Özet
+
+**WinSweep Driver Studio**, Windows 11 üzerinde eski/yetim DriverStore sürücü paketlerini ve kaldırılmış sürücülerden kalan CLSID/COM kayıt defteri anahtarlarını şeffaf, yedekli ve güvenli biçimde inceleyip temizlemek için geliştirilmiş açık kaynaklı (MIT lisanslı) bir bakım uygulamasıdır.
+
+- **İndirme**: GitHub → **Actions** → yeşil tikli **Build Windows 11 EXE** → **Artifacts** → **`WinSweep-Driver-Studio-Windows`** (önerilen: `WinSweep-Driver-Studio-Win64.zip`).
+- **Doğrulama**: İndirdiğiniz klasörde PowerShell ile `Get-FileHash .\WinSweep-Driver-Studio-Win64.zip -Algorithm SHA256` çıktısını `SHA256SUMS.txt` ile karşılaştırın.
+- **Güvenlik**: Masaüstü çalışma zamanında gizli `powershell.exe` çağrısı, `%TEMP%` açıcı `portable` paket ve varsayılan `/force` parametresi yoktur. Her kayıt defteri silme işleminden önce doğrulanmış `.reg` yedeği alınır.
+- **Yerel Derleme**: `bun install --frozen-lockfile && bun run dev`
