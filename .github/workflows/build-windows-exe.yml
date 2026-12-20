@@ -7,10 +7,12 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+  ELECTRON_VERSION: '35.1.5'
+  ELECTRON_BUILDER_VERSION: '26.0.12'
 
 jobs:
   build-windows:
@@ -21,39 +23,151 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.2.2
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v4.4.0
         with:
           node-version: 22
 
-      - name: Install web dependencies
-        run: npm install --legacy-peer-deps
+      - name: Setup Bun (lockfile-pinned dependency install)
+        uses: oven-sh/setup-bun@v2.0.2
+        with:
+          bun-version: 1.4.5
 
-      - name: Build frontend bundle for desktop (.exe)
+      - name: Install dependencies strictly from bun.lock
+        run: |
+          if (Test-Path "package-lock.json") {
+            npm ci --legacy-peer-deps
+          } elseif (Test-Path "bun.lock") {
+            bun install --frozen-lockfile
+          } else {
+            Write-Error "No lockfile (bun.lock or package-lock.json) found; refusing unpinned install."
+            exit 1
+          }
+
+      - name: Run TypeScript type check
+        run: npx tsc --noEmit
+
+      - name: Build frontend bundle for desktop
         run: npx vite build --base=./
 
-      - name: Install Electron & electron-builder
-        run: npm install --no-save --legacy-peer-deps electron@35 electron-builder@26
-
-      - name: Package Windows Installer & Portable .exe
+      - name: Validate Electron main & preload syntax
         run: |
-          $electronVersion = node -p "require('./node_modules/electron/package.json').version"
-          Write-Host "Using Electron version: $electronVersion"
-          npx electron-builder --config electron-builder.json --win --x64 --publish never "-c.electronVersion=$electronVersion"
-          Get-ChildItem -Path release -Filter "*.exe" | Select-Object Name, Length
+          node --check electron/main.cjs
+          node --check electron/preload.cjs
 
-      - name: Upload Windows App Installer & Portable .exe artifacts
-        uses: actions/upload-artifact@v4
+      - name: Install pinned electron-builder (isolated from app dependencies)
+        run: |
+          $ebDir = Join-Path $env:RUNNER_TEMP "eb-tools"
+          New-Item -ItemType Directory -Force -Path $ebDir | Out-Null
+          npm --prefix $ebDir install --no-audit --no-fund "electron-builder@$env:ELECTRON_BUILDER_VERSION"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Package Windows Installer & Transparent ZIP Bundle
+        run: |
+          $ebBin = Join-Path $env:RUNNER_TEMP "eb-tools\node_modules\.bin\electron-builder.cmd"
+          & $ebBin --config electron-builder.json --win --x64 --publish never "-c.electronVersion=$env:ELECTRON_VERSION"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Optional Windows Authenticode Signing
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64) -or [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PASSWORD)) {
+            Write-Host "No Authenticode certificate secrets configured (WINDOWS_CERT_PFX_BASE64 / WINDOWS_CERT_PASSWORD). Continuing with unsigned build."
+            exit 0
+          }
+
+          $pfxPath = Join-Path $env:RUNNER_TEMP "winsweep-codesign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter "signtool.exe" -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -like "*\x64\*" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+
+          if (-not $signtool) {
+            Write-Error "signtool.exe not found on Windows runner."
+            exit 1
+          }
+
+          $tsUrl = if ([string]::IsNullOrWhiteSpace($env:WINDOWS_TIMESTAMP_URL)) { "http://timestamp.digicert.com" } else { $env:WINDOWS_TIMESTAMP_URL }
+          $exes = Get-ChildItem -Path release -Filter "*.exe" -File
+          foreach ($exe in $exes) {
+            Write-Host "Signing $($exe.Name)..."
+            & $signtool sign /fd SHA256 /tr $tsUrl /td SHA256 /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD $exe.FullName
+            if ($LASTEXITCODE -ne 0) {
+              Write-Error "signtool failed for $($exe.Name)"
+              exit 1
+            }
+            $sig = Get-AuthenticodeSignature -FilePath $exe.FullName
+            Write-Host "$($exe.Name) signature status: $($sig.Status)"
+            if ($sig.Status -ne 'Valid') {
+              Write-Error "Invalid Authenticode signature on $($exe.Name): $($sig.StatusMessage)"
+              exit 1
+            }
+          }
+
+      - name: Cleanup temporary signing certificate
+        if: always()
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP "winsweep-codesign.pfx"
+          if (Test-Path $pfxPath) {
+            Remove-Item -Path $pfxPath -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Generate and verify SHA-256 checksums
+        run: |
+          $sumFile = "release/SHA256SUMS.txt"
+          if (Test-Path $sumFile) { Remove-Item $sumFile -Force }
+          $artifacts = Get-ChildItem -Path release -Include "*.exe","*.zip" -File
+          foreach ($file in $artifacts) {
+            $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash
+            "$hash  $($file.Name)" | Out-File -FilePath $sumFile -Append -Encoding ascii
+          }
+          Write-Host "Verifying SHA256SUMS.txt..."
+          Get-Content $sumFile | ForEach-Object {
+            $parts = $_ -split '\s+', 2
+            $expected = $parts[0]
+            $name = $parts[1]
+            $actual = (Get-FileHash (Join-Path "release" $name) -Algorithm SHA256).Hash
+            if ($expected -ne $actual) {
+              Write-Error "Checksum mismatch for $name"
+              exit 1
+            }
+          }
+          Get-ChildItem -Path release -Include "*.exe","*.zip","SHA256SUMS.txt" -File | Select-Object Name, Length
+
+      - name: Upload Windows Installer, ZIP & SHA256SUMS artifacts
+        uses: actions/upload-artifact@v4.6.2
         with:
-          name: WinSweep-Driver-Studio-Windows-EXE
-          path: release/*.exe
+          name: WinSweep-Driver-Studio-Windows
+          path: |
+            release/*.exe
+            release/*.zip
+            release/SHA256SUMS.txt
           if-no-files-found: error
 
+  publish-release:
+    needs: build-windows
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built Windows artifacts
+        uses: actions/download-artifact@v4.2.1
+        with:
+          name: WinSweep-Driver-Studio-Windows
+          path: release
+
       - name: Publish GitHub Release on version tag
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v2.2.1
         with:
           files: |
             release/*.exe
+            release/*.zip
+            release/SHA256SUMS.txt

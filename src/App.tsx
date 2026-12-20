@@ -23,6 +23,7 @@ import type {
   AppNotification,
   NavTab,
   RegistryKeyItem,
+  RegistryBackupEntry,
   SelectionPreset,
   AIRecommendation,
   SystemHardwareInfo,
@@ -106,13 +107,32 @@ function hydrateOptimizations(saved?: OptimizationItem[]): OptimizationItem[] {
   });
 }
 
+const VALID_THEMES = new Set([
+  'fluent',
+  'graphite',
+  'sage',
+  'copper',
+  'nordic',
+  'amethyst',
+  'rose',
+  'sunset',
+  'ocean',
+  'moss',
+  'cyber',
+  'sandstone',
+]);
+
 function loadState(): PersistedState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<PersistedState>;
+      const mergedSettings: AppSettings = { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) };
+      if (!VALID_THEMES.has(mergedSettings.theme)) {
+        mergedSettings.theme = 'fluent';
+      }
       return {
-        settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
+        settings: mergedSettings,
         systemInfo: parsed.systemInfo ?? EMPTY_SYSTEM_INFO,
         drivers: parsed.drivers ?? INITIAL_DRIVERS,
         registryKeys: parsed.registryKeys ?? [],
@@ -161,8 +181,9 @@ interface PendingConfirm {
   details?: string[];
   severity: 'normal' | 'warning' | 'critical';
   requireAcknowledge?: boolean;
+  extraOptionLabel?: string;
   confirmLabel: string;
-  action: () => void;
+  action: (extraChecked?: boolean) => void | Promise<void>;
 }
 
 function WinSweepApp() {
@@ -188,6 +209,7 @@ function WinSweepApp() {
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [selectedDriverIds, setSelectedDriverIds] = useState<string[]>([]);
   const [selectedRegistryIds, setSelectedRegistryIds] = useState<string[]>([]);
+  const [registryBackups, setRegistryBackups] = useState<RegistryBackupEntry[]>([]);
   const [isScanningRegistry, setIsScanningRegistry] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -407,6 +429,22 @@ function WinSweepApp() {
   }, [settings.darkMode, settings.theme, settings.language]);
 
   useEffect(() => {
+    const onUnhandled = (event: PromiseRejectionEvent) => {
+      event.preventDefault();
+      const reason =
+        event.reason instanceof Error
+          ? event.reason.message
+          : typeof event.reason === 'string'
+          ? event.reason
+          : 'Unexpected background task error.';
+      addLog('system', 'warning', 'Recovered background error', reason.slice(0, 180));
+    };
+    window.addEventListener('unhandledrejection', onUnhandled);
+    return () => window.removeEventListener('unhandledrejection', onUnhandled);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     testConnection();
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
@@ -515,35 +553,89 @@ function WinSweepApp() {
     const targets = liveDrivers.filter((d) => ids.includes(d.id) && d.risk !== 'high' && d.status !== 'active');
     if (targets.length === 0) return;
     const hasLocked = targets.some((d) => d.locked);
+    const isTr = settings.language === 'tr';
 
     setConfirmState({
-      title: hasLocked ? t(settings.language, 'criticalWarningTitle') : 'Confirm Driver Removal',
-      description: `Remove ${targets.length} driver package(s). ${
-        isNativeDesktop
-          ? 'Executes native Windows pnputil.exe /delete-driver removal directly on Windows 11.'
-          : 'Updates your plan and lets you export the exact elevated .ps1 removal script.'
-      }`,
-      details: targets.map((d) => `${d.infName} · ${d.originalName} (${d.provider})`),
+      title: hasLocked ? t(settings.language, 'criticalWarningTitle') : isTr ? 'Sürücü Kaldırmayı Onayla' : 'Confirm Driver Removal',
+      description: isNativeDesktop
+        ? isTr
+          ? `${targets.length} sürücü paketi pnputil.exe /delete-driver <inf> /uninstall komutuyla (/force OLMADAN) güvenli şekilde kaldırılacak.`
+          : `Remove ${targets.length} driver package(s) using native pnputil.exe /delete-driver <inf> /uninstall (without /force by default).`
+        : isTr
+        ? `${targets.length} sürücü paketi planınızda işaretlenecek ve güvenli .ps1 kaldırma betiğini dışa aktarabilirsiniz.`
+        : `Update your removal plan for ${targets.length} package(s) and export the safe .ps1 script (no /force by default).`,
+      details: targets.map(
+        (d) => `${d.infName} · ${d.originalName} · ${d.provider} · ${d.className} (v${d.version})`
+      ),
       severity: hasLocked ? 'critical' : 'warning',
-      requireAcknowledge: hasLocked,
-      confirmLabel: `Remove ${targets.length} Package(s)`,
-      action: async () => {
+      requireAcknowledge: true,
+      extraOptionLabel:
+        hasLocked && isNativeDesktop
+          ? isTr
+            ? 'İsteğe bağlı: Yalnızca kullanımda/kilitli (kritik olmayan) paketler için /force kullan'
+            : 'Optional: Pass /force only if locked non-critical package fails normal uninstall'
+          : undefined,
+      confirmLabel: isTr ? `${targets.length} Paketi Kaldır` : `Remove ${targets.length} Package(s)`,
+      action: async (extraChecked = false) => {
+        const useForce = Boolean(hasLocked && extraChecked);
         if (settings.autoBackupEnabled && settings.autoRestoreBeforeDelete) {
           await createRestorePointInternal(`Pre-Removal (${targets.length} drivers)`, 'pre_removal');
         }
+        const succeededIds = new Set<string>();
+        const failures: string[] = [];
+
         if (window.winsweepNative?.removeNative) {
           for (const drv of targets) {
-            await window.winsweepNative.removeNative(drv.infName, true);
+            const res = await window.winsweepNative.removeNative(drv.infName, true, useForce);
+            if (res.ok) {
+              succeededIds.add(drv.id);
+            } else {
+              failures.push(`${drv.infName}: ${res.error || 'Removal failed'}`);
+            }
           }
+        } else {
+          targets.forEach((d) => succeededIds.add(d.id));
         }
-        const removedSet = new Set(targets.map((d) => d.id));
-        const now = new Date().toISOString();
-        setDrivers((prev) => prev.map((d) => (removedSet.has(d.id) ? { ...d, removed: true, removedAt: now } : d)));
-        setSelectedDriverIds((prev) => prev.filter((id) => !removedSet.has(id)));
-        const freed = targets.reduce((s, d) => s + d.sizeMB, 0);
-        setTotalReclaimedMB((m) => m + freed);
-        addLog('removal', hasLocked ? 'warning' : 'success', `Removed ${targets.length} driver(s)`, targets.map((d) => d.infName).join(', '));
-        showToast(`Processed removal for ${targets.length} driver(s).`, 'success');
+
+        if (succeededIds.size > 0) {
+          const now = new Date().toISOString();
+          setDrivers((prev) =>
+            prev.map((d) => (succeededIds.has(d.id) ? { ...d, removed: true, removedAt: now } : d))
+          );
+          setSelectedDriverIds((prev) => prev.filter((id) => !succeededIds.has(id)));
+          const freed = targets
+            .filter((d) => succeededIds.has(d.id))
+            .reduce((s, d) => s + d.sizeMB, 0);
+          setTotalReclaimedMB((m) => m + freed);
+        }
+
+        if (failures.length > 0) {
+          addLog(
+            'removal',
+            succeededIds.size > 0 ? 'warning' : 'critical',
+            `Removed ${succeededIds.size}/${targets.length} driver(s)`,
+            failures.join(' | ')
+          );
+          showToast(
+            isTr
+              ? `${succeededIds.size} kaldırıldı, ${failures.length} başarısız: ${failures[0]}`
+              : `Removed ${succeededIds.size}, failed ${failures.length}: ${failures[0]}`,
+            'warning'
+          );
+        } else {
+          addLog(
+            'removal',
+            hasLocked ? 'warning' : 'success',
+            `Removed ${succeededIds.size} driver(s)${useForce ? ' (with /force)' : ''}`,
+            targets.map((d) => d.infName).join(', ')
+          );
+          showToast(
+            isTr
+              ? `${succeededIds.size} sürücü paketi kaldırıldı.`
+              : `Removed ${succeededIds.size} driver package(s).`,
+            'success'
+          );
+        }
         setConfirmState(null);
       },
     });
@@ -619,6 +711,48 @@ function WinSweepApp() {
     );
   };
 
+  const refreshRegistryBackups = async () => {
+    if (!window.winsweepNative?.listRegistryBackups) return;
+    const res = await window.winsweepNative.listRegistryBackups();
+    if (res.ok && Array.isArray(res.backups)) {
+      setRegistryBackups(res.backups);
+    } else if (res.error) {
+      showToast(res.error, 'warning');
+    }
+  };
+
+  const handleRequestRestoreRegistry = (backup: RegistryBackupEntry) => {
+    const isTr = settings.language === 'tr';
+    setConfirmState({
+      title: isTr ? 'Kayıt Defteri Yedeğini Geri Yükle' : 'Restore Registry Backup',
+      description: isTr
+        ? `Bu .reg yedeği reg.exe import ile Windows Kayıt Defteri'ne geri yüklenecek.`
+        : `Import this verified .reg backup back into the Windows Registry using reg.exe import.`,
+      details: [`${backup.folderName}/${backup.fileName}`],
+      severity: 'warning',
+      requireAcknowledge: true,
+      confirmLabel: isTr ? 'Yedeği Geri Yükle' : 'Restore Backup',
+      action: async () => {
+        if (!window.winsweepNative?.restoreRegistry) {
+          setConfirmState(null);
+          return;
+        }
+        const res = await window.winsweepNative.restoreRegistry(backup.backupFile);
+        if (res.ok) {
+          addLog('backup', 'success', 'Restored registry backup', `${backup.folderName}/${backup.fileName}`);
+          showToast(
+            isTr ? 'Kayıt defteri yedeği başarıyla geri yüklendi.' : 'Registry backup restored successfully.',
+            'success'
+          );
+        } else {
+          addLog('backup', 'critical', 'Registry restore failed', res.error || backup.fileName);
+          showToast(res.error || 'Registry restore failed.', 'warning');
+        }
+        setConfirmState(null);
+      },
+    });
+  };
+
   const handleRequestRemoveRegistry = (ids: string[]) => {
     const targets = activeRegistryKeys.filter((k) => ids.includes(k.id));
     if (targets.length === 0) return;
@@ -628,8 +762,8 @@ function WinSweepApp() {
       title: isTr ? 'Yetim Kayıt Defteri Anahtarlarını Sil' : 'Remove Orphaned Registry Keys',
       description: isNativeDesktop
         ? isTr
-          ? `${targets.length} yetim CLSID/COM anahtarı silinecek. İşlem öncesi her anahtar reg.exe export ile Masaüstü yedek klasörüne kaydedilir.`
-          : `Remove ${targets.length} orphaned CLSID/COM key(s). Each key is automatically exported to a .reg backup folder before deletion.`
+          ? `${targets.length} yetim CLSID/COM anahtarı silinecek. İşlem öncesi her anahtar reg.exe export ile Masaüstü yedek klasörüne kaydedilip doğrulanır; yedekleme başarısız olursa silme iptal edilir.`
+          : `Remove ${targets.length} orphaned CLSID/COM key(s). Each key is exported and verified in a Desktop .reg backup folder before deletion; deletion is aborted if backup fails.`
         : isTr
         ? `${targets.length} yetim CLSID/COM anahtarı temizleme listenizden kaldırılacak ve otomatik .reg kaldırma dosyası indirilecek.`
         : `Mark ${targets.length} orphaned CLSID/COM key(s) as cleaned and download a safe .reg removal file.`,
@@ -644,6 +778,7 @@ function WinSweepApp() {
         if (window.winsweepNative?.removeRegistry) {
           const res = await window.winsweepNative.removeRegistry(targets.map((k) => k.keyPath));
           if (!res.ok) {
+            addLog('removal', 'critical', 'Registry cleanup aborted', res.error || 'Backup or permission error.');
             showToast(res.error || 'Registry removal failed (run as Administrator).', 'warning');
             setConfirmState(null);
             return;
@@ -656,17 +791,27 @@ function WinSweepApp() {
             )
           );
           setSelectedRegistryIds([]);
+          await refreshRegistryBackups();
+          const failCount = res.failed?.length || 0;
           addLog(
             'removal',
-            res.failed?.length ? 'warning' : 'success',
-            `Removed ${removedPaths.size} orphaned CLSID/COM key(s)`,
-            res.backupDir ? `Backed up to ${res.backupDir}` : targets.map((k) => k.clsid).join(', ')
+            failCount > 0 ? 'warning' : 'success',
+            `Removed ${removedPaths.size} orphaned CLSID/COM key(s)${failCount > 0 ? `, ${failCount} skipped/failed` : ''}`,
+            failCount > 0
+              ? res.failed.map((f) => `${f.keyPath}: ${f.error}`).join(' | ')
+              : res.backupDir
+              ? `Backed up to ${res.backupDir}`
+              : targets.map((k) => k.clsid).join(', ')
           );
           showToast(
-            isTr
+            failCount > 0
+              ? isTr
+                ? `${removedPaths.size} anahtar yedeklenip silindi, ${failCount} atlandı/başarısız.`
+                : `Removed ${removedPaths.size} key(s); ${failCount} skipped or failed.`
+              : isTr
               ? `${removedPaths.size} anahtar yedeklenerek silindi.`
               : `Backed up and removed ${removedPaths.size} key(s).`,
-            'success'
+            failCount > 0 ? 'warning' : 'success'
           );
         } else {
           downloadTextFile(
@@ -864,6 +1009,7 @@ function WinSweepApp() {
         />
 
         <main className={`flex-1 w-full max-w-[1440px] mx-auto ${settings.density === 'compact' ? 'p-4' : 'p-5 lg:p-7'}`}>
+          <div key={activeTab} className="view-enter">
           {activeTab === 'dashboard' && (
             <DashboardView
               language={settings.language}
@@ -1021,10 +1167,13 @@ function WinSweepApp() {
             <RegistryCleanerView
               language={settings.language}
               registryKeys={registryKeys}
+              backups={registryBackups}
               selectedIds={selectedRegistryIds}
               isNativeDesktop={isNativeDesktop}
               isScanning={isScanningRegistry}
               onScanRegistry={handleScanRegistry}
+              onRefreshBackups={refreshRegistryBackups}
+              onRequestRestore={handleRequestRestoreRegistry}
               onImportRegistry={handleImportRegistry}
               onToggleSelect={(id) =>
                 setSelectedRegistryIds((prev) =>
@@ -1065,6 +1214,7 @@ function WinSweepApp() {
               onSyncNow={handleSyncNow}
             />
           )}
+          </div>
         </main>
       </div>
 
@@ -1115,10 +1265,11 @@ function WinSweepApp() {
         details={confirmState?.details}
         severity={confirmState?.severity}
         requireAcknowledge={confirmState?.requireAcknowledge}
+        extraOptionLabel={confirmState?.extraOptionLabel}
         acknowledgeLabel={t(settings.language, 'criticalAcknowledge')}
         confirmLabel={confirmState?.confirmLabel ?? t(settings.language, 'confirm')}
         cancelLabel={t(settings.language, 'cancel')}
-        onConfirm={() => confirmState?.action()}
+        onConfirm={(extraChecked) => confirmState?.action(extraChecked)}
         onCancel={() => setConfirmState(null)}
       />
 

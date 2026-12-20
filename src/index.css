@@ -345,6 +345,412 @@
   --color-slate-500: #709bbc;
 }
 
+/* 6. Royal Amethyst — Soft Lavender Mist & Velvet Plum */
+:root[data-theme="amethyst"] {
+  color-scheme: light;
+  --accent: #7c3aed;
+  --accent-secondary: #db2777;
+  --accent-hover: #6d28d9;
+  --accent-gradient: linear-gradient(135deg, #7c3aed 0%, #9333ea 100%);
+  --accent-soft: #ebe0ff;
+  --accent-soft-text: #5b21b6;
+  --accent-contrast: #ffffff;
+  --accent-glow: rgba(124, 58, 237, 0.24);
+
+  --theme-canvas: #eee9f8;
+  --theme-surface: #fbf9ff;
+  --theme-surface-translucent: rgba(246, 242, 253, 0.85);
+  --theme-surface-overlay: rgba(251, 249, 255, 0.96);
+  --theme-sidebar: #f3effb;
+  --theme-text: #1f1436;
+  --theme-card-shadow: 0 1px 2px rgba(31, 20, 54, 0.04), 0 10px 26px -14px rgba(124, 58, 237, 0.16);
+  --theme-card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+
+  --color-slate-50: #eee9f8;
+  --color-slate-100: #e3dbf4;
+  --color-slate-200: #cec2e9;
+  --color-slate-300: #b19fd9;
+  --color-slate-400: #6b5891;
+  --color-slate-500: #503e75;
+  --color-slate-600: #3d2e5c;
+  --color-slate-700: #2e2247;
+  --color-slate-800: #221836;
+  --color-slate-900: #171026;
+  --color-slate-950: #0d0817;
+}
+:root.dark[data-theme="amethyst"] {
+  color-scheme: dark;
+  --accent: #a78bfa;
+  --accent-secondary: #f472b6;
+  --accent-hover: #c4b5fd;
+  --accent-gradient: linear-gradient(135deg, #8b5cf6 0%, #c084fc 100%);
+  --accent-soft: rgba(167, 139, 250, 0.18);
+  --accent-soft-text: #d8c8ff;
+  --accent-contrast: #140829;
+  --accent-glow: rgba(167, 139, 250, 0.28);
+
+  --theme-canvas: #0d0817;
+  --theme-surface: #171026;
+  --theme-surface-translucent: rgba(20, 13, 34, 0.84);
+  --theme-surface-overlay: rgba(23, 16, 38, 0.96);
+  --theme-sidebar: #120c1f;
+  --theme-text: #f1ecfc;
+  --theme-card-shadow: 0 2px 6px rgba(0, 0, 0, 0.36), 0 12px 28px -12px rgba(24, 9, 46, 0.6);
+  --theme-card-highlight: inset 0 1px 0 rgba(196, 181, 253, 0.08);
+
+  --color-slate-300: #d6c8f2;
+  --color-slate-400: #aa96d1;
+  --color-slate-500: #917db8;
+}
+
+/* 7. Crimson Rose — Blush Porcelain & Ruby Radeon Charcoal */
+:root[data-theme="rose"] {
+  color-scheme: light;
+  --accent: #be123c;
+  --accent-secondary: #ea580c;
+  --accent-hover: #9f1239;
+  --accent-gradient: linear-gradient(135deg, #be123c 0%, #e11d48 100%);
+  --accent-soft: #fde0e7;
+  --accent-soft-text: #881337;
+  --accent-contrast: #ffffff;
+  --accent-glow: rgba(190, 18, 60, 0.24);
+
+  --theme-canvas: #f5eaed;
+  --theme-surface: #fff9fa;
+  --theme-surface-translucent: rgba(253, 244, 246, 0.85);
+  --theme-surface-overlay: rgba(255, 249, 250, 0.96);
+  --theme-sidebar: #f9f0f2;
+  --theme-text: #2a1118;
+  --theme-card-shadow: 0 1px 2px rgba(42, 17, 24, 0.04), 0 10px 26px -14px rgba(190, 18, 60, 0.14);
+  --theme-card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+
+  --color-slate-50: #f5eaed;
+  --color-slate-100: #eddfe3;
+  --color-slate-200: #dcc5cc;
+  --color-slate-300: #c7a5b0;
+  --color-slate-400: #875966;
+  --color-slate-500: #693f4c;
+  --color-slate-600: #502e39;
+  --color-slate-700: #3d222b;
+  --color-slate-800: #2d1820;
+  --color-slate-900: #201016;
+  --color-slate-950: #12080c;
+}
+:root.dark[data-theme="rose"] {
+  color-scheme: dark;
+  --accent: #fb7185;
+  --accent-secondary: #f97316;
+  --accent-hover: #fda4af;
+  --accent-gradient: linear-gradient(135deg, #e11d48 0%, #fb7185 100%);
+  --accent-soft: rgba(251, 113, 133, 0.18);
+  --accent-soft-text: #ffc0c9;
+  --accent-contrast: #2a0610;
+  --accent-glow: rgba(244, 63, 94, 0.28);
+
+  --theme-canvas: #12080c;
+  --theme-surface: #1e1015;
+  --theme-surface-translucent: rgba(26, 13, 18, 0.84);
+  --theme-surface-overlay: rgba(30, 16, 21, 0.96);
+  --theme-sidebar: #170c10;
+  --theme-text: #fceef2;
+  --theme-card-shadow: 0 2px 6px rgba(0, 0, 0, 0.36), 0 12px 28px -12px rgba(42, 6, 16, 0.58);
+  --theme-card-highlight: inset 0 1px 0 rgba(253, 164, 175, 0.08);
+
+  --color-slate-300: #ebc8d1;
+  --color-slate-400: #c495a3;
+  --color-slate-500: #ab7b8a;
+}
+
+/* 8. Sunset Coral — Warm Apricot Linen & Dusk Mahogany */
+:root[data-theme="sunset"] {
+  color-scheme: light;
+  --accent: #ea580c;
+  --accent-secondary: #e11d48;
+  --accent-hover: #c2410c;
+  --accent-gradient: linear-gradient(135deg, #ea580c 0%, #f43f5e 100%);
+  --accent-soft: #ffeadb;
+  --accent-soft-text: #9a3412;
+  --accent-contrast: #ffffff;
+  --accent-glow: rgba(234, 88, 12, 0.24);
+
+  --theme-canvas: #f8ede6;
+  --theme-surface: #fffaf6;
+  --theme-surface-translucent: rgba(255, 246, 240, 0.85);
+  --theme-surface-overlay: rgba(255, 250, 246, 0.96);
+  --theme-sidebar: #faf2ec;
+  --theme-text: #2c160d;
+  --theme-card-shadow: 0 1px 2px rgba(44, 22, 13, 0.04), 0 10px 26px -14px rgba(234, 88, 12, 0.16);
+  --theme-card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+
+  --color-slate-50: #f8ede6;
+  --color-slate-100: #f0dfd5;
+  --color-slate-200: #e2c9ba;
+  --color-slate-300: #cdac98;
+  --color-slate-400: #8c634e;
+  --color-slate-500: #6b4735;
+  --color-slate-600: #523526;
+  --color-slate-700: #3f281d;
+  --color-slate-800: #2f1e16;
+  --color-slate-900: #21150f;
+  --color-slate-950: #140b08;
+}
+:root.dark[data-theme="sunset"] {
+  color-scheme: dark;
+  --accent: #fb923c;
+  --accent-secondary: #fb7185;
+  --accent-hover: #fdba74;
+  --accent-gradient: linear-gradient(135deg, #f97316 0%, #fb7185 100%);
+  --accent-soft: rgba(251, 146, 60, 0.18);
+  --accent-soft-text: #ffd0a6;
+  --accent-contrast: #291003;
+  --accent-glow: rgba(249, 115, 22, 0.28);
+
+  --theme-canvas: #140b08;
+  --theme-surface: #21140f;
+  --theme-surface-translucent: rgba(29, 17, 13, 0.84);
+  --theme-surface-overlay: rgba(33, 20, 15, 0.96);
+  --theme-sidebar: #190f0b;
+  --theme-text: #fdf0e7;
+  --theme-card-shadow: 0 2px 6px rgba(0, 0, 0, 0.36), 0 12px 28px -12px rgba(42, 16, 6, 0.58);
+  --theme-card-highlight: inset 0 1px 0 rgba(253, 186, 116, 0.08);
+
+  --color-slate-300: #f0d0be;
+  --color-slate-400: #c89d87;
+  --color-slate-500: #ae836e;
+}
+
+/* 9. Deep Ocean — Seafoam Mist & Abyssal Marine Cyan */
+:root[data-theme="ocean"] {
+  color-scheme: light;
+  --accent: #0e7490;
+  --accent-secondary: #0284c7;
+  --accent-hover: #155e75;
+  --accent-gradient: linear-gradient(135deg, #0e7490 0%, #06b6d4 100%);
+  --accent-soft: #cdeff6;
+  --accent-soft-text: #0b4f62;
+  --accent-contrast: #ffffff;
+  --accent-glow: rgba(14, 116, 144, 0.24);
+
+  --theme-canvas: #dfeff2;
+  --theme-surface: #f2fbfd;
+  --theme-surface-translucent: rgba(235, 248, 250, 0.85);
+  --theme-surface-overlay: rgba(242, 251, 253, 0.96);
+  --theme-sidebar: #e7f4f7;
+  --theme-text: #082730;
+  --theme-card-shadow: 0 1px 2px rgba(8, 39, 48, 0.04), 0 10px 26px -14px rgba(14, 116, 144, 0.15);
+  --theme-card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+
+  --color-slate-50: #dfeff2;
+  --color-slate-100: #d0e6ea;
+  --color-slate-200: #b2d4db;
+  --color-slate-300: #87b6bf;
+  --color-slate-400: #3d727d;
+  --color-slate-500: #285660;
+  --color-slate-600: #1c424b;
+  --color-slate-700: #14343c;
+  --color-slate-800: #0e282f;
+  --color-slate-900: #0a1f25;
+  --color-slate-950: #041216;
+}
+:root.dark[data-theme="ocean"] {
+  color-scheme: dark;
+  --accent: #22d3ee;
+  --accent-secondary: #38bdf8;
+  --accent-hover: #67e8f9;
+  --accent-gradient: linear-gradient(135deg, #06b6d4 0%, #38bdf8 100%);
+  --accent-soft: rgba(34, 211, 238, 0.16);
+  --accent-soft-text: #8ff0ff;
+  --accent-contrast: #032229;
+  --accent-glow: rgba(34, 211, 238, 0.28);
+
+  --theme-canvas: #041216;
+  --theme-surface: #0a1f25;
+  --theme-surface-translucent: rgba(7, 25, 31, 0.84);
+  --theme-surface-overlay: rgba(10, 31, 37, 0.96);
+  --theme-sidebar: #07181d;
+  --theme-text: #e3f7fb;
+  --theme-card-shadow: 0 2px 6px rgba(0, 0, 0, 0.36), 0 12px 28px -12px rgba(2, 24, 30, 0.6);
+  --theme-card-highlight: inset 0 1px 0 rgba(103, 232, 249, 0.08);
+
+  --color-slate-300: #bce0e7;
+  --color-slate-400: #86b6c1;
+  --color-slate-500: #6c9ba6;
+}
+
+/* 10. Olive Moss — Linen Cream & Woodland Gold */
+:root[data-theme="moss"] {
+  color-scheme: light;
+  --accent: #4d7c0f;
+  --accent-secondary: #a16207;
+  --accent-hover: #3f6212;
+  --accent-gradient: linear-gradient(135deg, #4d7c0f 0%, #65a30d 100%);
+  --accent-soft: #e6f2cf;
+  --accent-soft-text: #365314;
+  --accent-contrast: #ffffff;
+  --accent-glow: rgba(77, 124, 15, 0.22);
+
+  --theme-canvas: #ecefe4;
+  --theme-surface: #f9fbf4;
+  --theme-surface-translucent: rgba(244, 247, 237, 0.85);
+  --theme-surface-overlay: rgba(249, 251, 244, 0.96);
+  --theme-sidebar: #f2f5eb;
+  --theme-text: #1c2411;
+  --theme-card-shadow: 0 1px 2px rgba(28, 36, 17, 0.04), 0 10px 26px -14px rgba(77, 124, 15, 0.14);
+  --theme-card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+
+  --color-slate-50: #ecefe4;
+  --color-slate-100: #e1e6d5;
+  --color-slate-200: #cbd3bc;
+  --color-slate-300: #adb997;
+  --color-slate-400: #64714c;
+  --color-slate-500: #4b5736;
+  --color-slate-600: #394329;
+  --color-slate-700: #2b331f;
+  --color-slate-800: #202617;
+  --color-slate-900: #161b10;
+  --color-slate-950: #0d1009;
+}
+:root.dark[data-theme="moss"] {
+  color-scheme: dark;
+  --accent: #a3e635;
+  --accent-secondary: #facc15;
+  --accent-hover: #bef264;
+  --accent-gradient: linear-gradient(135deg, #84cc16 0%, #bef264 100%);
+  --accent-soft: rgba(163, 230, 53, 0.16);
+  --accent-soft-text: #d9f99d;
+  --accent-contrast: #172404;
+  --accent-glow: rgba(132, 204, 22, 0.25);
+
+  --theme-canvas: #0d1009;
+  --theme-surface: #171c10;
+  --theme-surface-translucent: rgba(19, 24, 13, 0.84);
+  --theme-surface-overlay: rgba(23, 28, 16, 0.96);
+  --theme-sidebar: #12160c;
+  --theme-text: #f0f5e6;
+  --theme-card-shadow: 0 2px 6px rgba(0, 0, 0, 0.36), 0 12px 28px -12px rgba(15, 22, 4, 0.58);
+  --theme-card-highlight: inset 0 1px 0 rgba(190, 242, 100, 0.07);
+
+  --color-slate-300: #d1dcb9;
+  --color-slate-400: #a2b384;
+  --color-slate-500: #899a6c;
+}
+
+/* 11. Aurora Mint — Midnight Indigo & Crisp Emerald-Cyan */
+:root[data-theme="cyber"] {
+  color-scheme: light;
+  --accent: #059669;
+  --accent-secondary: #4f46e5;
+  --accent-hover: #047857;
+  --accent-gradient: linear-gradient(135deg, #059669 0%, #4f46e5 100%);
+  --accent-soft: #d1fae5;
+  --accent-soft-text: #065f46;
+  --accent-contrast: #ffffff;
+  --accent-glow: rgba(5, 150, 105, 0.24);
+
+  --theme-canvas: #e6eef4;
+  --theme-surface: #f7fbfd;
+  --theme-surface-translucent: rgba(240, 247, 251, 0.85);
+  --theme-surface-overlay: rgba(247, 251, 253, 0.96);
+  --theme-sidebar: #edf4f9;
+  --theme-text: #0d1d2b;
+  --theme-card-shadow: 0 1px 2px rgba(13, 29, 43, 0.04), 0 10px 26px -14px rgba(5, 150, 105, 0.16);
+  --theme-card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+
+  --color-slate-50: #e6eef4;
+  --color-slate-100: #d8e5ee;
+  --color-slate-200: #bdd0de;
+  --color-slate-300: #96b0c4;
+  --color-slate-400: #4c6c84;
+  --color-slate-500: #365269;
+  --color-slate-600: #253d52;
+  --color-slate-700: #1a2e40;
+  --color-slate-800: #122130;
+  --color-slate-900: #0c1724;
+  --color-slate-950: #060d17;
+}
+:root.dark[data-theme="cyber"] {
+  color-scheme: dark;
+  --accent: #34d399;
+  --accent-secondary: #818cf8;
+  --accent-hover: #6ee7b7;
+  --accent-gradient: linear-gradient(135deg, #10b981 0%, #6366f1 100%);
+  --accent-soft: rgba(52, 211, 153, 0.16);
+  --accent-soft-text: #86f5cc;
+  --accent-contrast: #031f16;
+  --accent-glow: rgba(16, 185, 129, 0.28);
+
+  --theme-canvas: #060d17;
+  --theme-surface: #0d1828;
+  --theme-surface-translucent: rgba(9, 20, 34, 0.84);
+  --theme-surface-overlay: rgba(13, 24, 40, 0.96);
+  --theme-sidebar: #091220;
+  --theme-text: #e6f5f9;
+  --theme-card-shadow: 0 2px 6px rgba(0, 0, 0, 0.4), 0 14px 30px -12px rgba(6, 30, 50, 0.62);
+  --theme-card-highlight: inset 0 1px 0 rgba(52, 211, 153, 0.08);
+
+  --color-slate-300: #c0d8ea;
+  --color-slate-400: #89abc4;
+  --color-slate-500: #7091ab;
+}
+
+/* 12. Desert Sand — Limestone & Dark Bronze Ochre */
+:root[data-theme="sandstone"] {
+  color-scheme: light;
+  --accent: #a16207;
+  --accent-secondary: #78716c;
+  --accent-hover: #854d0e;
+  --accent-gradient: linear-gradient(135deg, #a16207 0%, #ca8a04 100%);
+  --accent-soft: #f5e9c9;
+  --accent-soft-text: #713f12;
+  --accent-contrast: #ffffff;
+  --accent-glow: rgba(161, 98, 7, 0.22);
+
+  --theme-canvas: #f2ede3;
+  --theme-surface: #fcfaf5;
+  --theme-surface-translucent: rgba(249, 245, 237, 0.86);
+  --theme-surface-overlay: rgba(252, 250, 245, 0.96);
+  --theme-sidebar: #f6f2ea;
+  --theme-text: #262118;
+  --theme-card-shadow: 0 1px 2px rgba(38, 33, 24, 0.04), 0 10px 26px -14px rgba(161, 98, 7, 0.14);
+  --theme-card-highlight: inset 0 1px 0 rgba(255, 253, 248, 0.9);
+
+  --color-slate-50: #f2ede3;
+  --color-slate-100: #e8e0d2;
+  --color-slate-200: #d6cbb8;
+  --color-slate-300: #bcb098;
+  --color-slate-400: #786d57;
+  --color-slate-500: #594f3d;
+  --color-slate-600: #453d2e;
+  --color-slate-700: #362f23;
+  --color-slate-800: #28231a;
+  --color-slate-900: #1c1812;
+  --color-slate-950: #100e0a;
+}
+:root.dark[data-theme="sandstone"] {
+  color-scheme: dark;
+  --accent: #eab308;
+  --accent-secondary: #d6d3d1;
+  --accent-hover: #facc15;
+  --accent-gradient: linear-gradient(135deg, #ca8a04 0%, #eab308 100%);
+  --accent-soft: rgba(234, 179, 8, 0.17);
+  --accent-soft-text: #fde047;
+  --accent-contrast: #211702;
+  --accent-glow: rgba(234, 179, 8, 0.25);
+
+  --theme-canvas: #100e0a;
+  --theme-surface: #1c1812;
+  --theme-surface-translucent: rgba(23, 20, 15, 0.85);
+  --theme-surface-overlay: rgba(28, 24, 18, 0.96);
+  --theme-sidebar: #16130e;
+  --theme-text: #f7f3ea;
+  --theme-card-shadow: 0 2px 6px rgba(0, 0, 0, 0.36), 0 12px 28px -12px rgba(24, 18, 6, 0.56);
+  --theme-card-highlight: inset 0 1px 0 rgba(250, 204, 21, 0.06);
+
+  --color-slate-300: #e2d8c5;
+  --color-slate-400: #baae96;
+  --color-slate-500: #a1957d;
+}
+
 /* Apply themed surfaces + subtle depth to all cards, panels, modals, sidebar & topbar */
 :root:not(.dark) .bg-white {
   background-color: var(--theme-surface);
@@ -360,16 +766,42 @@
 section.rounded-xl,
 div.rounded-xl.border {
   box-shadow: var(--theme-card-shadow), var(--theme-card-highlight);
+  transition: background-color 200ms ease, border-color 180ms ease, box-shadow 200ms ease;
 }
 
 .theme-sidebar-surface {
   background-color: var(--theme-sidebar);
   box-shadow: 1px 0 0 color-mix(in srgb, var(--accent) 8%, transparent);
+  transition: background-color 200ms ease, border-color 200ms ease;
 }
 
 .theme-topbar-surface {
   background-color: var(--theme-surface-translucent);
   box-shadow: 0 1px 0 color-mix(in srgb, var(--accent) 7%, transparent);
+  transition: background-color 200ms ease, border-color 200ms ease;
+}
+
+@keyframes viewFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.view-enter {
+  animation: viewFadeIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+button:not(:disabled) {
+  cursor: pointer;
+}
+
+button:not(:disabled):active {
+  transform: scale(0.985);
 }
 
 .tabular-nums {
@@ -381,6 +813,7 @@ div.rounded-xl.border {
   background-color: var(--accent);
   color: var(--accent-contrast);
   box-shadow: 0 2px 10px -2px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  transition: filter 160ms ease, box-shadow 180ms ease, transform 120ms ease;
 }
 
 .btn-accent:hover:not(:disabled) {

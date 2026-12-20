@@ -32,13 +32,28 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
             <p className="text-sm text-slate-600 dark:text-slate-400 mb-5 break-words">
               {this.state.message}
             </p>
-            <button
-              onClick={() => window.location.reload()}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg btn-accent transition-colors whitespace-nowrap"
-            >
-              <RefreshCw className="w-4 h-4" />
-              Reload Application
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                onClick={() => window.location.reload()}
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg btn-accent transition-colors whitespace-nowrap"
+              >
+                <RefreshCw className="w-4 h-4" />
+                Reload Application
+              </button>
+              <button
+                onClick={() => {
+                  try {
+                    localStorage.removeItem('winsweep_studio_state_v2');
+                  } catch {
+                    // Ignore storage error
+                  }
+                  window.location.reload();
+                }}
+                className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+              >
+                Reset Local Cache
+              </button>
+            </div>
           </div>
         </div>
       );

@@ -1,21 +1,44 @@
 {
   "appId": "com.winsweep.driverstudio",
   "productName": "WinSweep Driver Studio",
+  "copyright": "Copyright © 2026 WinSweep Driver Studio",
+  "asar": true,
+  "removePackageScripts": true,
+  "npmRebuild": false,
+  "nodeGypRebuild": false,
   "directories": {
     "output": "release"
   },
   "files": [
     "dist/**/*",
-    "electron/**/*"
+    "electron/**/*",
+    "package.json",
+    "!node_modules/**/*",
+    "!**/*.map",
+    "!**/*.ts",
+    "!**/*.tsx",
+    "!**/*.md",
+    "!electron/**/*.test.*",
+    "!src/**/*",
+    "!server.ts",
+    "!firebase-*",
+    "!firestore.rules",
+    "!security_spec.md",
+    "!tsconfig.json",
+    "!vite.config.ts",
+    "!.env*",
+    "!.github/**/*"
   ],
   "win": {
+    "publisherName": "WinSweep Driver Studio",
+    "verifyUpdateCodeSignature": false,
     "target": [
       {
         "target": "nsis",
         "arch": ["x64"]
       },
       {
-        "target": "portable",
+        "target": "zip",
         "arch": ["x64"]
       }
     ],
@@ -24,11 +47,12 @@
   "forceCodeSigning": false,
   "nsis": {
     "oneClick": false,
+    "perMachine": false,
     "allowToChangeInstallationDirectory": true,
     "createDesktopShortcut": true,
     "artifactName": "WinSweep-Driver-Studio-Setup.exe"
   },
-  "portable": {
-    "artifactName": "WinSweep-Driver-Studio-Portable.exe"
+  "zip": {
+    "artifactName": "WinSweep-Driver-Studio-Win64.zip"
   }
 }

@@ -1,4 +1,5 @@
-import { ArrowUp, ArrowDown, Volume2, Globe, Cloud, CloudOff, Moon, Sun } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowUp, ArrowDown, Volume2, Globe, Cloud, CloudOff, Moon, Sun, Check } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type { AppSettings, ThemePreset, LanguageCode, WidgetConfig } from '../../types/app';
 import { LANGUAGES, t } from '../../data/i18n';
@@ -14,21 +15,40 @@ interface SettingsViewProps {
   onSyncNow: () => void;
 }
 
+type ThemeGroup = 'all' | 'classic' | 'cool' | 'warm' | 'vibrant';
+
 const THEMES: {
   id: ThemePreset;
   name: string;
+  group: Exclude<ThemeGroup, 'all'>;
   swatch: string;
+  swatchEnd: string;
   lightCanvas: string;
   lightSurface: string;
   darkCanvas: string;
   darkSurface: string;
 }[] = [
-  { id: 'fluent', name: 'Fluent Slate', swatch: '#0067c0', lightCanvas: '#eef3f9', lightSurface: '#ffffff', darkCanvas: '#090f18', darkSurface: '#101927' },
-  { id: 'graphite', name: 'Graphite', swatch: '#27272a', lightCanvas: '#ececef', lightSurface: '#f8f8f9', darkCanvas: '#0a0a0c', darkSurface: '#151518' },
-  { id: 'sage', name: 'Forest Sage', swatch: '#0f766e', lightCanvas: '#e5efe9', lightSurface: '#f5fbf7', darkCanvas: '#081310', darkSurface: '#10221d' },
-  { id: 'copper', name: 'Amber Copper', swatch: '#b45309', lightCanvas: '#f4ebe0', lightSurface: '#fdf8f2', darkCanvas: '#140d07', darkSurface: '#21160d' },
-  { id: 'nordic', name: 'Nordic Frost', swatch: '#0369a1', lightCanvas: '#e1eff8', lightSurface: '#f3f9fd', darkCanvas: '#06131d', darkSurface: '#0d2233' },
+  { id: 'fluent', name: 'Fluent Slate', group: 'classic', swatch: '#0066cc', swatchEnd: '#2563eb', lightCanvas: '#edf2f8', lightSurface: '#ffffff', darkCanvas: '#080e18', darkSurface: '#0f1927' },
+  { id: 'graphite', name: 'Graphite', group: 'classic', swatch: '#27272a', swatchEnd: '#52525b', lightCanvas: '#eaeae8', lightSurface: '#f8f8f7', darkCanvas: '#09090b', darkSurface: '#131316' },
+  { id: 'sandstone', name: 'Desert Sand', group: 'classic', swatch: '#a16207', swatchEnd: '#ca8a04', lightCanvas: '#f2ede3', lightSurface: '#fcfaf5', darkCanvas: '#100e0a', darkSurface: '#1c1812' },
+  { id: 'sage', name: 'Forest Sage', group: 'cool', swatch: '#0f766e', swatchEnd: '#0d9488', lightCanvas: '#e2eee7', lightSurface: '#f4fbf6', darkCanvas: '#07120f', darkSurface: '#0e201b' },
+  { id: 'nordic', name: 'Nordic Frost', group: 'cool', swatch: '#0369a1', swatchEnd: '#0284c7', lightCanvas: '#dcecf7', lightSurface: '#f2f9fe', darkCanvas: '#05111b', darkSurface: '#0b2030' },
+  { id: 'ocean', name: 'Deep Ocean', group: 'cool', swatch: '#0e7490', swatchEnd: '#06b6d4', lightCanvas: '#dfeff2', lightSurface: '#f2fbfd', darkCanvas: '#041216', darkSurface: '#0a1f25' },
+  { id: 'copper', name: 'Amber Copper', group: 'warm', swatch: '#b45309', swatchEnd: '#d97706', lightCanvas: '#f2e7da', lightSurface: '#fef9f3', darkCanvas: '#130c06', darkSurface: '#20150c' },
+  { id: 'sunset', name: 'Sunset Coral', group: 'warm', swatch: '#ea580c', swatchEnd: '#f43f5e', lightCanvas: '#f8ede6', lightSurface: '#fffaf6', darkCanvas: '#140b08', darkSurface: '#21140f' },
+  { id: 'moss', name: 'Olive Moss', group: 'warm', swatch: '#4d7c0f', swatchEnd: '#65a30d', lightCanvas: '#ecefe4', lightSurface: '#f9fbf4', darkCanvas: '#0d1009', darkSurface: '#171c10' },
+  { id: 'amethyst', name: 'Royal Amethyst', group: 'vibrant', swatch: '#7c3aed', swatchEnd: '#9333ea', lightCanvas: '#eee9f8', lightSurface: '#fbf9ff', darkCanvas: '#0d0817', darkSurface: '#171026' },
+  { id: 'rose', name: 'Crimson Rose', group: 'vibrant', swatch: '#be123c', swatchEnd: '#e11d48', lightCanvas: '#f5eaed', lightSurface: '#fff9fa', darkCanvas: '#12080c', darkSurface: '#1e1015' },
+  { id: 'cyber', name: 'Aurora Mint', group: 'vibrant', swatch: '#059669', swatchEnd: '#4f46e5', lightCanvas: '#e6eef4', lightSurface: '#f7fbfd', darkCanvas: '#060d17', darkSurface: '#0d1828' },
 ];
+
+const THEME_GROUP_LABELS: Record<ThemeGroup, { en: string; tr: string }> = {
+  all: { en: 'All (12)', tr: 'Tümü (12)' },
+  classic: { en: 'Classic', tr: 'Klasik' },
+  cool: { en: 'Cool', tr: 'Soğuk' },
+  warm: { en: 'Warm', tr: 'Sıcak' },
+  vibrant: { en: 'Vibrant', tr: 'Canlı' },
+};
 
 const WIDGET_LABELS: Record<WidgetConfig['id'], string> = {
   disk: 'Reclaimable Disk Space',
@@ -50,6 +70,10 @@ export function SettingsView({
   onSyncNow,
 }: SettingsViewProps) {
   const lang = settings.language;
+  const isTr = lang === 'tr';
+  const [themeGroup, setThemeGroup] = useState<ThemeGroup>('all');
+  const visibleThemes =
+    themeGroup === 'all' ? THEMES : THEMES.filter((item) => item.group === themeGroup);
 
   const moveWidget = (id: WidgetConfig['id'], dir: -1 | 1) => {
     const sorted = [...settings.widgets].sort((a, b) => a.order - b.order);
@@ -151,27 +175,49 @@ export function SettingsView({
           </div>
         </div>
 
-        <div className="space-y-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
-          <div className="text-sm font-medium text-slate-800 dark:text-slate-200">
-            {t(lang, 'themePalette')}
+        <div className="space-y-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-sm font-medium text-slate-800 dark:text-slate-200">
+              {t(lang, 'themePalette')}
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              {(Object.keys(THEME_GROUP_LABELS) as ThemeGroup[]).map((group) => {
+                const selected = themeGroup === group;
+                return (
+                  <button
+                    key={group}
+                    onClick={() => setThemeGroup(group)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                      selected
+                        ? 'bg-accent-soft font-semibold'
+                        : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {isTr ? THEME_GROUP_LABELS[group].tr : THEME_GROUP_LABELS[group].en}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
-            {THEMES.map((theme) => {
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+            {visibleThemes.map((theme) => {
               const active = settings.theme === theme.id;
               const canvasColor = settings.darkMode ? theme.darkCanvas : theme.lightCanvas;
               const surfaceColor = settings.darkMode ? theme.darkSurface : theme.lightSurface;
+              const gradient = `linear-gradient(135deg, ${theme.swatch} 0%, ${theme.swatchEnd} 100%)`;
               return (
                 <button
                   key={theme.id}
                   onClick={() => onUpdateSettings({ theme: theme.id })}
                   className={`p-2.5 rounded-xl border text-start transition-all ${
                     active
-                      ? 'border-accent bg-accent-soft scale-[1.01]'
+                      ? 'border-accent bg-accent-soft ring-1 ring-inset'
                       : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/70'
                   }`}
                 >
                   <div
-                    className="h-14 rounded-lg mb-2.5 overflow-hidden flex border border-black/10 dark:border-white/10 shadow-sm"
+                    className="h-14 rounded-lg mb-2.5 overflow-hidden flex border border-black/10 dark:border-white/10 shadow-sm relative"
                     style={{ backgroundColor: canvasColor }}
                     aria-hidden="true"
                   >
@@ -179,7 +225,7 @@ export function SettingsView({
                       className="w-1/4 h-full border-e border-black/10 dark:border-white/10 flex flex-col gap-1 p-1.5"
                       style={{ backgroundColor: surfaceColor }}
                     >
-                      <div className="h-1.5 w-full rounded-full opacity-75" style={{ backgroundColor: theme.swatch }} />
+                      <div className="h-1.5 w-full rounded-full" style={{ backgroundImage: gradient }} />
                       <div className="h-1 w-3/4 rounded-full bg-current opacity-20" />
                       <div className="h-1 w-2/3 rounded-full bg-current opacity-15" />
                     </div>
@@ -188,7 +234,7 @@ export function SettingsView({
                         className="h-3.5 border-b border-black/10 dark:border-white/10 flex items-center justify-end px-1.5"
                         style={{ backgroundColor: surfaceColor }}
                       >
-                        <div className="h-1.5 w-4 rounded-full" style={{ backgroundColor: theme.swatch }} />
+                        <div className="h-1.5 w-5 rounded-full" style={{ backgroundImage: gradient }} />
                       </div>
                       <div className="flex-1 p-1.5 flex flex-col gap-1">
                         <div
@@ -197,14 +243,22 @@ export function SettingsView({
                         />
                       </div>
                     </div>
+                    {active && (
+                      <div
+                        className="absolute bottom-1 end-1 w-4 h-4 rounded-full flex items-center justify-center text-white shadow-sm"
+                        style={{ backgroundImage: gradient }}
+                      >
+                        <Check className="w-2.5 h-2.5" strokeWidth={3} />
+                      </div>
+                    )}
                   </div>
                   <div className="flex items-center justify-between gap-1.5">
                     <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                       {theme.name}
                     </span>
                     <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: theme.swatch }}
+                      className="w-3 h-3 rounded-full shrink-0 border border-black/10 dark:border-white/15"
+                      style={{ backgroundImage: gradient }}
                     />
                   </div>
                 </button>

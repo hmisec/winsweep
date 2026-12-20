@@ -9,9 +9,10 @@ interface ConfirmModalProps {
   severity?: 'normal' | 'warning' | 'critical';
   requireAcknowledge?: boolean;
   acknowledgeLabel?: string;
+  extraOptionLabel?: string;
   confirmLabel: string;
   cancelLabel: string;
-  onConfirm: () => void;
+  onConfirm: (extraChecked: boolean) => void;
   onCancel: () => void;
 }
 
@@ -23,15 +24,20 @@ export function ConfirmModal({
   severity = 'warning',
   requireAcknowledge = false,
   acknowledgeLabel,
+  extraOptionLabel,
   confirmLabel,
   cancelLabel,
   onConfirm,
   onCancel,
 }: ConfirmModalProps) {
   const [acked, setAcked] = useState(false);
+  const [extraChecked, setExtraChecked] = useState(false);
 
   useEffect(() => {
-    if (open) setAcked(false);
+    if (open) {
+      setAcked(false);
+      setExtraChecked(false);
+    }
   }, [open]);
 
   if (!open) return null;
@@ -89,6 +95,18 @@ export function ConfirmModal({
           </div>
         )}
 
+        {extraOptionLabel && (
+          <label className="flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300 mb-3 cursor-pointer select-none rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 p-3">
+            <input
+              type="checkbox"
+              checked={extraChecked}
+              onChange={(e) => setExtraChecked(e.target.checked)}
+              className="mt-0.5 rounded border-amber-400 dark:border-amber-700"
+            />
+            <span>{extraOptionLabel}</span>
+          </label>
+        )}
+
         {requireAcknowledge && acknowledgeLabel && (
           <label className="flex items-start gap-2.5 text-sm text-slate-700 dark:text-slate-300 mb-5 cursor-pointer select-none">
             <input
@@ -109,7 +127,7 @@ export function ConfirmModal({
             {cancelLabel}
           </button>
           <button
-            onClick={onConfirm}
+            onClick={() => onConfirm(extraChecked)}
             disabled={requireAcknowledge && !acked}
             className={`px-4 py-2 rounded-lg text-sm font-semibold text-white transition-colors disabled:opacity-45 whitespace-nowrap ${
               isCritical

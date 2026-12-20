@@ -13,7 +13,19 @@ export type LanguageCode =
   | 'hi'
   | 'it';
 
-export type ThemePreset = 'fluent' | 'graphite' | 'sage' | 'copper' | 'nordic';
+export type ThemePreset =
+  | 'fluent'
+  | 'graphite'
+  | 'sage'
+  | 'copper'
+  | 'nordic'
+  | 'amethyst'
+  | 'rose'
+  | 'sunset'
+  | 'ocean'
+  | 'moss'
+  | 'cyber'
+  | 'sandstone';
 
 export type DriverStatus = 'orphaned' | 'superseded' | 'locked' | 'active' | 'missing_update';
 
@@ -246,6 +258,14 @@ export interface WorkspaceSnapshot {
   updatedAt?: string;
 }
 
+export interface RegistryBackupEntry {
+  fileName: string;
+  folderName: string;
+  backupFile: string;
+  sizeBytes: number;
+  createdAt: string;
+}
+
 declare global {
   interface Window {
     winsweepNative?: {
@@ -264,7 +284,17 @@ declare global {
         };
         error?: string;
       }>;
-      removeNative: (infName: string, execute?: boolean) => Promise<{ ok: boolean; output?: string; error?: string }>;
+      removeNative: (
+        infName: string,
+        execute?: boolean,
+        force?: boolean
+      ) => Promise<{
+        ok: boolean;
+        output?: string;
+        error?: string;
+        inUse?: boolean;
+        usedForce?: boolean;
+      }>;
       scanRegistry: () => Promise<{
         ok: boolean;
         keys?: Array<{
@@ -275,6 +305,7 @@ declare global {
           architecture: '64-bit' | '32-bit';
           provider: string;
           missingTarget: string;
+          driverVerifiedRemoved?: boolean;
         }>;
         error?: string;
       }>;
@@ -285,7 +316,17 @@ declare global {
         backupDir?: string;
         error?: string;
       }>;
-      createRestorePoint?: (label: string) => Promise<{ ok: boolean; error?: string }>;
+      listRegistryBackups?: () => Promise<{
+        ok: boolean;
+        backups: RegistryBackupEntry[];
+        error?: string;
+      }>;
+      restoreRegistry?: (backupFile: string) => Promise<{
+        ok: boolean;
+        restoredFile?: string;
+        error?: string;
+      }>;
+      createRestorePoint?: (label?: string) => Promise<{ ok: boolean; error?: string }>;
     };
   }
 }

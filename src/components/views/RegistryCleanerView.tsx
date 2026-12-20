@@ -12,8 +12,9 @@ import {
   AlertTriangle,
   CheckCircle2,
   Info,
+  RotateCcw,
 } from 'lucide-react';
-import type { LanguageCode, RegistryKeyItem, RegistryKeyType } from '../../types/app';
+import type { LanguageCode, RegistryBackupEntry, RegistryKeyItem, RegistryKeyType } from '../../types/app';
 import {
   POWERSHELL_REGISTRY_EXPORT_CMD,
   generateRegistryRemovalReg,
@@ -24,10 +25,13 @@ import { downloadTextFile } from '../../utils/export';
 interface RegistryCleanerViewProps {
   language: LanguageCode;
   registryKeys: RegistryKeyItem[];
+  backups: RegistryBackupEntry[];
   selectedIds: string[];
   isNativeDesktop: boolean;
   isScanning: boolean;
   onScanRegistry: () => void;
+  onRefreshBackups: () => void;
+  onRequestRestore: (backup: RegistryBackupEntry) => void;
   onImportRegistry: (rawText: string) => void;
   onToggleSelect: (id: string) => void;
   onSelectAll: (ids: string[]) => void;
@@ -46,10 +50,13 @@ const KEY_TYPE_FILTERS: Array<'all' | RegistryKeyType> = [
 export function RegistryCleanerView({
   language,
   registryKeys,
+  backups,
   selectedIds,
   isNativeDesktop,
   isScanning,
   onScanRegistry,
+  onRefreshBackups,
+  onRequestRestore,
   onImportRegistry,
   onToggleSelect,
   onSelectAll,
@@ -467,6 +474,73 @@ export function RegistryCleanerView({
               );
             })}
           </div>
+        )}
+      </section>
+
+      {/* .reg Backup & Restore Panel */}
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3 theme-card">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <RotateCcw className="w-4 h-4 text-accent" />
+              {isTr ? 'Kayıt Defteri Yedeklerinden Geri Yükle (.reg)' : 'Restore from Registry Backups (.reg)'}
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              {isNativeDesktop
+                ? isTr
+                  ? 'Masaüstünüzdeki WinSweep-RegBackup-* klasörlerinde doğrulanmış .reg yedekleri listelenir.'
+                  : 'Lists verified .reg backups saved inside your Desktop WinSweep-RegBackup-* folders.'
+                : isTr
+                ? 'Silme öncesi alınan .reg yedek dosyalarına Windows üzerinde çift tıklayarak veya Kayıt Defteri Düzenleyicisi (Dosya → Al) ile geri yükleyebilirsiniz.'
+                : 'Double-click any saved .reg backup file in Windows Explorer (or use Registry Editor → File → Import) to restore removed keys.'}
+            </p>
+          </div>
+          {isNativeDesktop && (
+            <button
+              type="button"
+              onClick={onRefreshBackups}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              {isTr ? 'Yedekleri Yenile' : 'Refresh Backups'}
+            </button>
+          )}
+        </div>
+
+        {isNativeDesktop && (
+          backups.length === 0 ? (
+            <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
+              {isTr
+                ? 'Henüz Masaüstü yedek klasöründe .reg dosyası bulunamadı.'
+                : 'No .reg backup files found on your Desktop yet.'}
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800/70 rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden">
+              {backups.slice(0, 12).map((b) => (
+                <div
+                  key={b.backupFile}
+                  className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs bg-slate-50/50 dark:bg-slate-950/40"
+                >
+                  <div className="min-w-0">
+                    <div className="font-mono font-medium text-slate-800 dark:text-slate-200 truncate">
+                      {b.folderName}/{b.fileName}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      {(b.sizeBytes / 1024).toFixed(1)} KB · {new Date(b.createdAt).toLocaleString()}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onRequestRestore(b)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 shrink-0"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    {isTr ? 'Geri Yükle' : 'Restore'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )
         )}
       </section>
     </div>

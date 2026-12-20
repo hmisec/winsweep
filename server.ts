@@ -73,29 +73,36 @@ async function startServer() {
         return;
       }
 
+      const ALLOWED_FOCUS = new Set(['general', 'space', 'safety', 'performance', 'cleanup']);
+      const safeFocus = ALLOWED_FOCUS.has(String(focus)) ? String(focus) : 'general';
       const targetLang = LANGUAGE_NAMES[language] || 'English';
       const ai = getGeminiClient();
 
+      const clip = (val: unknown, max = 120) =>
+        String(val ?? '').replace(/[\r\n\x00-\x1F\x7F]+/g, ' ').trim().slice(0, max);
+
       const compactDrivers = drivers.slice(0, 40).map((d) => ({
-        inf: d.infName,
-        name: d.originalName,
-        provider: d.provider,
-        class: d.className,
-        version: d.version,
-        date: d.date,
-        sizeMB: d.sizeMB,
-        status: d.status,
-        risk: d.risk,
-        locked: d.locked,
-        leftovers: d.leftoverKeys ?? 0,
+        inf: clip(d.infName, 32),
+        name: clip(d.originalName, 80),
+        provider: clip(d.provider, 80),
+        class: clip(d.className, 60),
+        version: clip(d.version, 40),
+        date: clip(d.date, 30),
+        sizeMB: Number.isFinite(Number(d.sizeMB)) ? Math.max(0, Number(d.sizeMB)) : 0,
+        status: clip(d.status, 24),
+        risk: clip(d.risk, 16),
+        locked: Boolean(d.locked),
+        leftovers: Number.isFinite(Number(d.leftoverKeys)) ? Math.max(0, Number(d.leftoverKeys)) : 0,
       }));
 
+      const safeJunkMB = Number.isFinite(Number(junkTotalMB)) ? Math.max(0, Math.round(Number(junkTotalMB))) : 0;
+
       const prompt = [
-        `You are a Windows 11 DriverStore and C++ system maintenance specialist.`,
-        `Analyze the following scanned driver packages (${compactDrivers.length} shown) and ${Math.round(junkTotalMB || 0)} MB of pending junk files.`,
-        `Focus mode: ${focus}.`,
+        `You are a Windows 11 DriverStore system maintenance specialist.`,
+        `Analyze the following scanned driver packages (${compactDrivers.length} shown) and ${safeJunkMB} MB of pending junk files.`,
+        `Focus mode: ${safeFocus}.`,
         `Respond strictly in ${targetLang}.`,
-        `Provide practical, safety-first advice for removing stale/locked drivers with pnputil/SetupAPI without causing BSOD or losing display/network access.`,
+        `Provide practical, safety-first advice for removing stale/locked drivers with pnputil (without /force by default) while avoiding BSOD or losing display/network access.`,
         `Drivers JSON: ${JSON.stringify(compactDrivers)}`,
       ].join('\n');
 
@@ -159,14 +166,20 @@ async function startServer() {
       const parsed = JSON.parse(raw);
       res.json(parsed);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to generate AI recommendation.';
+      const rawMsg = error instanceof Error ? error.message : '';
       const status =
-        message.includes('API_KEY') || message.includes('PERMISSION_DENIED')
+        rawMsg.includes('API_KEY') || rawMsg.includes('PERMISSION_DENIED')
           ? 403
-          : message.includes('RESOURCE_EXHAUSTED') || message.includes('429')
+          : rawMsg.includes('RESOURCE_EXHAUSTED') || rawMsg.includes('429')
           ? 429
           : 500;
-      res.status(status).json({ error: message });
+      const safeError =
+        status === 403
+          ? 'AI service is not configured for this environment.'
+          : status === 429
+          ? 'AI request rate limit reached. Please try again shortly.'
+          : 'Failed to generate AI recommendation.';
+      res.status(status).json({ error: safeError });
     }
   });
 
@@ -177,17 +190,33 @@ async function startServer() {
         language?: string;
       };
 
-      if (!driver || typeof driver.infName !== 'string') {
+      if (!driver || typeof driver.infName !== 'string' || !/^oem\d+\.inf$/i.test(driver.infName.trim())) {
         res.status(400).json({ error: 'Invalid driver object.' });
         return;
       }
+
+      const clip = (val: unknown, max = 120) =>
+        String(val ?? '').replace(/[\r\n\x00-\x1F\x7F]+/g, ' ').trim().slice(0, max);
+
+      const safeDriver = {
+        infName: clip(driver.infName, 32),
+        originalName: clip(driver.originalName, 80),
+        provider: clip(driver.provider, 80),
+        className: clip(driver.className, 60),
+        version: clip(driver.version, 40),
+        date: clip(driver.date, 30),
+        sizeMB: Number.isFinite(Number(driver.sizeMB)) ? Math.max(0, Number(driver.sizeMB)) : 0,
+        status: clip(driver.status, 24),
+        risk: clip(driver.risk, 16),
+        locked: Boolean(driver.locked),
+      };
 
       const targetLang = LANGUAGE_NAMES[language] || 'English';
       const ai = getGeminiClient();
 
       const interaction = await ai.interactions.create({
         model: 'gemini-helium',
-        input: `Explain this Windows 11 driver package strictly in ${targetLang}: ${JSON.stringify(driver)}`,
+        input: `Explain this Windows 11 driver package strictly in ${targetLang}: ${JSON.stringify(safeDriver)}`,
         system_instruction:
           'You are a Windows 11 kernel and DriverStore engineer. Explain what the package does, why it might be locked or duplicated, and whether removing it is safe. Respond strictly matching the JSON schema.',
         store: false,
@@ -211,13 +240,12 @@ async function startServer() {
 
       const raw = interaction.output_text?.trim();
       if (!raw) {
-        res.status(502).json({ error: 'Empty response from Gemini API.' });
+        res.status(502).json({ error: 'Empty response from AI service.' });
         return;
       }
       res.json(JSON.parse(raw));
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to analyze driver.';
-      res.status(500).json({ error: message });
+    } catch {
+      res.status(500).json({ error: 'Failed to analyze driver.' });
     }
   });
 

@@ -108,12 +108,16 @@ export function parsePnputilOutput(rawText: string, boundInfs: string[] = []): D
     const lowerClass = className.toLowerCase();
     const isCriticalClass =
       lowerClass.includes('disk') ||
+      lowerClass.includes('diskdrive') ||
       lowerClass.includes('storage') ||
       lowerClass.includes('scsiadapter') ||
       lowerClass.includes('hdc') ||
       lowerClass.includes('chipset') ||
       lowerClass.includes('securitydevices') ||
-      lowerClass.includes('processor');
+      lowerClass.includes('processor') ||
+      lowerClass.includes('volume') ||
+      lowerClass.includes('keyboard') ||
+      lowerClass.includes('mouse');
 
     const isBound = boundSet.has(infName);
 
@@ -201,13 +205,22 @@ export function parseSystemImport(rawText: string): {
   };
 }
 
+function sanitizeCommentText(text: string): string {
+  return String(text || '').replace(/[\r\n\x00-\x1F\x7F]+/g, ' ').trim().slice(0, 180);
+}
+
 /**
  * Generates a runnable elevated PowerShell script for removing selected driver packages via pnputil.
+ * Omits `/force` by default and skips high-risk / active drivers strictly.
  */
 export function generateRemovalScript(
   drivers: DriverItem[],
-  createRestorePoint: boolean
+  createRestorePoint: boolean,
+  includeForce = false
 ): string {
+  const safeDrivers = drivers.filter(
+    (d) => /^oem\d+\.inf$/i.test(d.infName.trim()) && d.risk !== 'high' && d.status !== 'active'
+  );
   const lines = [
     '# WinSweep Driver Studio - Generated Windows 11 Driver Removal Script',
     '# Run inside an elevated (Administrator) PowerShell window.',
@@ -234,13 +247,18 @@ export function generateRemovalScript(
     );
   }
 
-  lines.push(`Write-Host "Removing ${drivers.length} selected driver package(s)..." -ForegroundColor Yellow`, '');
+  lines.push(`Write-Host "Removing ${safeDrivers.length} selected driver package(s)..." -ForegroundColor Yellow`, '');
 
-  for (const d of drivers) {
+  for (const d of safeDrivers) {
+    const safeInf = d.infName.trim().toLowerCase();
+    const safeName = sanitizeCommentText(d.originalName);
+    const safeProvider = sanitizeCommentText(d.provider);
+    const safeVer = sanitizeCommentText(d.version);
+    const forceArg = includeForce ? ' /force' : '';
     lines.push(
-      `# ${d.originalName} (${d.provider} v${d.version})`,
-      `Write-Host "Removing ${d.infName} (${d.originalName})..."`,
-      `pnputil /delete-driver ${d.infName} /uninstall /force`,
+      `# ${safeName} (${safeProvider} v${safeVer})`,
+      `Write-Host "Removing ${safeInf}..."`,
+      `pnputil /delete-driver ${safeInf} /uninstall${forceArg}`,
       ''
     );
   }
@@ -386,7 +404,9 @@ export function generateRegistryRemovalReg(keys: RegistryKeyItem[]): string {
   ];
   for (const k of safeKeys) {
     const fullHive = k.keyPath.replace(/^HKLM\\/i, 'HKEY_LOCAL_MACHINE\\');
-    lines.push(`; ${k.displayName} (${k.provider}) - Missing: ${k.missingTarget}`);
+    lines.push(
+      `; ${sanitizeCommentText(k.displayName)} (${sanitizeCommentText(k.provider)}) - Missing: ${sanitizeCommentText(k.missingTarget)}`
+    );
     lines.push(`[-${fullHive}]`, '');
   }
   return lines.join('\r\n');
@@ -394,13 +414,13 @@ export function generateRegistryRemovalReg(keys: RegistryKeyItem[]): string {
 
 /**
  * Generates an elevated PowerShell script that first backs up each key to Desktop\WinSweep-RegBackup
- * using reg.exe export, then removes the orphaned CLSID/COM keys cleanly.
+ * using reg.exe export, verifies the backup file is non-empty, and ONLY then deletes the key.
  */
 export function generateRegistryBackupAndRemovePs1(keys: RegistryKeyItem[]): string {
   const safeKeys = keys.filter((k) => isSafeDriverRegistryKey(k.keyPath));
   const lines = [
     '# WinSweep Driver Studio - Secure Registry Backup & Removal Script',
-    '# Creates a .reg backup of every key BEFORE deleting it.',
+    '# Creates and verifies a non-empty .reg backup of every key BEFORE deleting it.',
     '$ErrorActionPreference = "Stop"',
     '',
     'if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {',
@@ -417,9 +437,14 @@ export function generateRegistryBackupAndRemovePs1(keys: RegistryKeyItem[]): str
   safeKeys.forEach((k, idx) => {
     const backupName = `key-${idx + 1}-${k.clsid.replace(/[^A-Za-z0-9]/g, '').slice(0, 8)}.reg`;
     lines.push(
-      `# ${k.displayName} (${k.provider})`,
-      `reg export "${k.keyPath}" "$backupDir\\${backupName}" /y`,
-      `reg delete "${k.keyPath}" /f`,
+      `# ${sanitizeCommentText(k.displayName)} (${sanitizeCommentText(k.provider)})`,
+      `$bak = Join-Path $backupDir "${backupName}"`,
+      `reg export "${k.keyPath}" "$bak" /y`,
+      `if ((Test-Path "$bak") -and ((Get-Item "$bak").Length -gt 0)) {`,
+      `    reg delete "${k.keyPath}" /f`,
+      `} else {`,
+      `    Write-Warning "Backup failed for ${k.keyPath}; deletion skipped."`,
+      `}`,
       ''
     );
   });
