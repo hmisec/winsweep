@@ -14,6 +14,7 @@ import type { RestorePoint, AppSettings, LanguageCode } from '../../types/app';
 import type { CloudBackupRecord } from '../../lib/cloudSync';
 import { t } from '../../data/i18n';
 import { formatMB, formatDateTime } from '../../utils/speech';
+import { HashVerifierWidget } from '../HashVerifierWidget';
 
 interface BackupViewProps {
   language: LanguageCode;
@@ -181,6 +182,8 @@ export function BackupView({
           </div>
         </div>
       </div>
+
+      <HashVerifierWidget language={language} />
 
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">

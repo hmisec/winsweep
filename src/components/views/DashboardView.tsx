@@ -486,6 +486,33 @@ export function DashboardView({
           </div>
         )}
       </section>
+
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 theme-card">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-accent-soft flex items-center justify-center shrink-0">
+            <ShieldCheck className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+              {language === 'tr'
+                ? 'SHA-256 Dosya Bütünlük Doğrulayıcı'
+                : 'SHA-256 Download Integrity Verifier'}
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              {language === 'tr'
+                ? 'PowerShell hash çıktınızı SHA256SUMS.txt ile anında karşılaştırın.'
+                : 'Paste your PowerShell hash output to compare instantly against SHA256SUMS.txt.'}
+            </p>
+          </div>
+        </div>
+        <button
+          onClick={() => onNavigate('backups')}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+        >
+          {language === 'tr' ? 'Doğrulayıcıyı Aç' : 'Open Verifier'}
+          <ArrowRight className="w-3.5 h-3.5" />
+        </button>
+      </section>
     </div>
   );
 }
