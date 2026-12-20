@@ -32,6 +32,7 @@
   "win": {
     "publisherName": "WinSweep Driver Studio",
     "verifyUpdateCodeSignature": false,
+    "artifactName": "WinSweep-Driver-Studio-Win64.${ext}",
     "target": [
       {
         "target": "nsis",
@@ -51,8 +52,5 @@
     "allowToChangeInstallationDirectory": true,
     "createDesktopShortcut": true,
     "artifactName": "WinSweep-Driver-Studio-Setup.exe"
-  },
-  "zip": {
-    "artifactName": "WinSweep-Driver-Studio-Win64.zip"
   }
 }

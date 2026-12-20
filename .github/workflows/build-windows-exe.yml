@@ -11,8 +11,8 @@ permissions:
 
 env:
   CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-  ELECTRON_VERSION: '35.1.5'
-  ELECTRON_BUILDER_VERSION: '26.0.12'
+  ELECTRON_VERSION: '35.7.5'
+  ELECTRON_BUILDER_VERSION: '26.18.0'
 
 jobs:
   build-windows:
@@ -47,10 +47,10 @@ jobs:
           }
 
       - name: Run TypeScript type check
-        run: npx tsc --noEmit
+        run: bun run lint
 
       - name: Build frontend bundle for desktop
-        run: npx vite build --base=./
+        run: bunx vite build --base=./
 
       - name: Validate Electron main & preload syntax
         run: |
@@ -61,13 +61,13 @@ jobs:
         run: |
           $ebDir = Join-Path $env:RUNNER_TEMP "eb-tools"
           New-Item -ItemType Directory -Force -Path $ebDir | Out-Null
-          npm --prefix $ebDir install --no-audit --no-fund "electron-builder@$env:ELECTRON_BUILDER_VERSION"
+          npm.cmd --prefix $ebDir install --no-audit --no-fund "electron-builder@$env:ELECTRON_BUILDER_VERSION"
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Package Windows Installer & Transparent ZIP Bundle
         run: |
           $ebBin = Join-Path $env:RUNNER_TEMP "eb-tools\node_modules\.bin\electron-builder.cmd"
-          & $ebBin --config electron-builder.json --win --x64 --publish never "-c.electronVersion=$env:ELECTRON_VERSION"
+          & $ebBin --projectDir . --config electron-builder.json --win --x64 --publish never "-c.electronVersion=$env:ELECTRON_VERSION"
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Optional Windows Authenticode Signing
@@ -121,25 +121,31 @@ jobs:
 
       - name: Generate and verify SHA-256 checksums
         run: |
-          $sumFile = "release/SHA256SUMS.txt"
+          $sumFile = Join-Path "release" "SHA256SUMS.txt"
           if (Test-Path $sumFile) { Remove-Item $sumFile -Force }
-          $artifacts = Get-ChildItem -Path release -Include "*.exe","*.zip" -File
+          $artifacts = Get-ChildItem -Path release -File | Where-Object { $_.Extension -in '.exe', '.zip' }
+          if (-not $artifacts -or $artifacts.Count -eq 0) {
+            Write-Error "No .exe or .zip artifacts found in release/."
+            Get-ChildItem -Path release -Recurse -ErrorAction SilentlyContinue | Select-Object FullName, Length
+            exit 1
+          }
           foreach ($file in $artifacts) {
             $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash
             "$hash  $($file.Name)" | Out-File -FilePath $sumFile -Append -Encoding ascii
           }
           Write-Host "Verifying SHA256SUMS.txt..."
           Get-Content $sumFile | ForEach-Object {
+            if ([string]::IsNullOrWhiteSpace($_)) { return }
             $parts = $_ -split '\s+', 2
             $expected = $parts[0]
-            $name = $parts[1]
+            $name = $parts[1].Trim()
             $actual = (Get-FileHash (Join-Path "release" $name) -Algorithm SHA256).Hash
             if ($expected -ne $actual) {
               Write-Error "Checksum mismatch for $name"
               exit 1
             }
           }
-          Get-ChildItem -Path release -Include "*.exe","*.zip","SHA256SUMS.txt" -File | Select-Object Name, Length
+          Get-ChildItem -Path release -File | Where-Object { $_.Extension -in '.exe', '.zip', '.txt' } | Select-Object Name, Length
 
       - name: Upload Windows Installer, ZIP & SHA256SUMS artifacts
         uses: actions/upload-artifact@v4.6.2
