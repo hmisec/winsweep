@@ -30,9 +30,11 @@
     "!.github/**/*"
   ],
   "win": {
-    "publisherName": "WinSweep Driver Studio",
     "verifyUpdateCodeSignature": false,
     "artifactName": "WinSweep-Driver-Studio-Win64.${ext}",
+    "signtoolOptions": {
+      "publisherName": "WinSweep Driver Studio"
+    },
     "target": [
       {
         "target": "nsis",
