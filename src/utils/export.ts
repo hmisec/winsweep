@@ -10,10 +10,16 @@ export function downloadTextFile(filename: string, content: string, mime = 'text
   URL.revokeObjectURL(url);
 }
 
+const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
+
 export function toCsv(headers: string[], rows: (string | number | boolean)[][]): string {
   const escape = (val: string | number | boolean) => {
-    const str = String(val ?? '');
-    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+    let str = String(val ?? '');
+    // Neutralize spreadsheet formula injection for string values
+    if (typeof val === 'string' && FORMULA_PREFIX_RE.test(str)) {
+      str = `'${str}`;
+    }
+    if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
       return `"${str.replace(/"/g, '""')}"`;
     }
     return str;

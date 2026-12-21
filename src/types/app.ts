@@ -266,12 +266,39 @@ export interface RegistryBackupEntry {
   createdAt: string;
 }
 
+export interface OperationSummary {
+  scanned: number;
+  skipped: number;
+  errors: number;
+  modified: number;
+  timedOut?: boolean;
+  cancelled?: boolean;
+  durationMs?: number;
+}
+
+export interface SystemReportSchema {
+  schemaVersion: 1;
+  generatedAt: string;
+  system: {
+    osName: string;
+    osBuild: string;
+    cpu: string;
+    motherboard: string;
+    gpus: Array<{ name: string; driverVersion: string; vendor: string }>;
+  };
+  boundInfs: string[];
+  pnputilText: string;
+}
+
 declare global {
   interface Window {
     winsweepNative?: {
       isDesktop: boolean;
-      detectSystem: () => Promise<{
+      detectSystem: (options?: { requestId?: string; forceRefresh?: boolean }) => Promise<{
         ok: boolean;
+        cached?: boolean;
+        cancelled?: boolean;
+        summary?: OperationSummary;
         system?: {
           osName: string;
           osBuild: string;
@@ -287,16 +314,23 @@ declare global {
       removeNative: (
         infName: string,
         execute?: boolean,
-        force?: boolean
+        force?: boolean,
+        options?: { requestId?: string }
       ) => Promise<{
         ok: boolean;
+        dryRun?: boolean;
+        blocked?: boolean;
         output?: string;
         error?: string;
+        errorType?: string;
         inUse?: boolean;
         usedForce?: boolean;
+        summary?: OperationSummary;
       }>;
-      scanRegistry: () => Promise<{
+      scanRegistry: (options?: { requestId?: string; timeoutMs?: number }) => Promise<{
         ok: boolean;
+        cancelled?: boolean;
+        summary?: OperationSummary;
         keys?: Array<{
           keyPath: string;
           clsid: string;
@@ -309,24 +343,40 @@ declare global {
         }>;
         error?: string;
       }>;
-      removeRegistry: (keyPaths: string[]) => Promise<{
+      removeRegistry: (
+        keyPaths: string[],
+        execute?: boolean,
+        options?: { requestId?: string }
+      ) => Promise<{
         ok: boolean;
+        dryRun?: boolean;
         removed: string[];
         failed: Array<{ keyPath: string; error: string }>;
+        previewed?: string[];
         backupDir?: string;
         error?: string;
+        summary?: OperationSummary;
       }>;
       listRegistryBackups?: () => Promise<{
         ok: boolean;
         backups: RegistryBackupEntry[];
         error?: string;
+        summary?: OperationSummary;
       }>;
-      restoreRegistry?: (backupFile: string) => Promise<{
+      restoreRegistry?: (
+        backupFile: string,
+        execute?: boolean,
+        options?: { requestId?: string }
+      ) => Promise<{
         ok: boolean;
+        dryRun?: boolean;
         restoredFile?: string;
         error?: string;
+        errorType?: string;
+        summary?: OperationSummary;
       }>;
-      createRestorePoint?: (label?: string) => Promise<{ ok: boolean; error?: string }>;
+      createRestorePoint?: (label?: string) => Promise<{ ok: boolean; error?: string; errorType?: string }>;
+      cancelOperation?: (requestId?: string) => Promise<{ ok: boolean; cancelled?: number }>;
     };
   }
 }

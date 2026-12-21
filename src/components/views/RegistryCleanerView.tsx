@@ -30,6 +30,7 @@ interface RegistryCleanerViewProps {
   isNativeDesktop: boolean;
   isScanning: boolean;
   onScanRegistry: () => void;
+  onCancelScan?: () => void;
   onRefreshBackups: () => void;
   onRequestRestore: (backup: RegistryBackupEntry) => void;
   onImportRegistry: (rawText: string) => void;
@@ -55,6 +56,7 @@ export function RegistryCleanerView({
   isNativeDesktop,
   isScanning,
   onScanRegistry,
+  onCancelScan,
   onRefreshBackups,
   onRequestRestore,
   onImportRegistry,
@@ -167,6 +169,15 @@ export function RegistryCleanerView({
             <Upload className="w-3.5 h-3.5" />
             {isTr ? 'Rapor / .reg Yükle' : 'Import JSON / .reg'}
           </button>
+
+          {isScanning && onCancelScan && (
+            <button
+              onClick={onCancelScan}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-red-200 dark:border-red-900/70 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 whitespace-nowrap"
+            >
+              {isTr ? 'Taramayı İptal Et' : 'Cancel Scan'}
+            </button>
+          )}
 
           <button
             onClick={onScanRegistry}

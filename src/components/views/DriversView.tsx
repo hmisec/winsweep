@@ -22,7 +22,7 @@ import type {
 } from '../../types/app';
 import { t } from '../../data/i18n';
 import { formatMB } from '../../utils/speech';
-import { generateRemovalScript, POWERSHELL_SYSTEM_EXPORT_CMD } from '../../utils/systemScanner';
+import { generateRemovalScript, isCriticalDriverClass, POWERSHELL_SYSTEM_EXPORT_CMD } from '../../utils/systemScanner';
 import { downloadTextFile } from '../../utils/export';
 
 interface DriversViewProps {
@@ -87,9 +87,14 @@ export function DriversView({
   );
 
   const handleExportPs1 = () => {
-    const targets = selectedDrivers.length > 0 ? selectedDrivers : liveDrivers.filter((d) => d.risk !== 'high' && d.status !== 'active');
+    const targets =
+      selectedDrivers.length > 0
+        ? selectedDrivers
+        : liveDrivers.filter(
+            (d) => d.risk !== 'high' && d.status !== 'active' && !isCriticalDriverClass(d.className)
+          );
     if (targets.length === 0) return;
-    const script = generateRemovalScript(targets, autoRestoreBeforeDelete);
+    const script = generateRemovalScript(targets, autoRestoreBeforeDelete, false, true);
     downloadTextFile('winsweep-remove-drivers.ps1', script, 'text/plain;charset=utf-8');
   };
 
@@ -320,7 +325,10 @@ export function DriversView({
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-sm">
                   {filtered.map((driver) => {
                     const checked = selectedIds.includes(driver.id);
-                    const isProtected = driver.risk === 'high' || driver.status === 'active';
+                    const isProtected =
+                      driver.risk === 'high' ||
+                      driver.status === 'active' ||
+                      isCriticalDriverClass(driver.className);
                     return (
                       <tr key={driver.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                         <td className="px-4 py-3">

@@ -3,42 +3,59 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { pathToFileURL } = require('url');
-const { execFile } = require('child_process');
-
-const ALLOWED_REG_KEY_RE =
-  /^HKLM\\SOFTWARE\\(WOW6432Node\\)?Classes\\(CLSID|Interface|TypeLib|AppID)\\\{[0-9A-Fa-f-]{36}\}$/i;
-
-const INF_NAME_RE = /^oem\d+\.inf$/i;
-const BACKUP_DIR_RE = /^WinSweep-RegBackup-[A-Za-z0-9_-]{8,32}$/;
-const BACKUP_FILE_RE = /^key-\d+-[A-Za-z0-9]{1,16}\.reg$/i;
-
-// Conservative vendor/driver path indicators (checked together with exclusions below)
-const DRIVER_PATH_HINT_RE =
-  /DriverStore\\FileRepository|System32\\drivers\\|AMD|Radeon|ATICL|NVIDIA|GeForce|nv_|Intel.*(?:gfx|Display|Wireless|Bluetooth|Audio)|igfx|Realtek|rtk|Razer|Logitech|Corsair|Nahimic|SteelSeries|Elgato|ASMedia/i;
-
-// Never flag or delete references pointing into core Windows OS runtime binaries
-const CORE_WINDOWS_BINARY_RE =
-  /\\Windows\\(?:System32|SysWOW64)\\(?!DriverStore\\FileRepository\\|drivers\\)/i;
-
-// Windows driver classes that must never be removed by this utility
-const CRITICAL_DRIVER_CLASSES = [
-  'disk',
-  'diskdrive',
-  'storage',
-  'scsiadapter',
-  'hdc',
-  'chipset',
-  'securitydevices',
-  'processor',
-  'volume',
-  'keyboard',
-  'mouse',
-  'net',
-];
+const {
+  ALLOWED_REG_KEY_RE,
+  BACKUP_DIR_RE,
+  BACKUP_FILE_RE,
+  DRIVER_PATH_HINT_RE,
+  createEmptySummary,
+  classifyError,
+  resolveSystemBinary,
+  runCmd,
+  measureFolderAsync,
+  inferVendor,
+  cleanBinaryPath,
+  stripExtendedPathPrefix,
+  isProtectedWindowsBinaryPath,
+  parseInstalledDriversMap,
+  parseBoundInfs,
+  isWithinDirectory,
+  fileExistsAsync,
+  mapWithConcurrency,
+  createPnpInventoryCache,
+  removeDriverPackage,
+  removeRegistryKeys,
+  restoreRegistryBackup,
+} = require('./core.cjs');
 
 const indexPath = path.resolve(__dirname, '..', 'dist', 'index.html');
 const allowedAppUrl = pathToFileURL(indexPath).href;
 let mainWindow = null;
+
+// Tracks active cancellable IPC operations by requestId
+const activeOperations = new Map();
+
+// Shared TTL cache + in-flight deduplicator for pnputil inventory commands
+const pnpCache = createPnpInventoryCache({ ttlMs: 15000 });
+
+function startOperation(requestId) {
+  const id = typeof requestId === 'string' && requestId.trim() ? requestId.trim().slice(0, 80) : '';
+  const controller = new AbortController();
+  if (id) {
+    const prev = activeOperations.get(id);
+    if (prev) prev.abort();
+    activeOperations.set(id, controller);
+  }
+  return {
+    id,
+    signal: controller.signal,
+    finish() {
+      if (id && activeOperations.get(id) === controller) {
+        activeOperations.delete(id);
+      }
+    },
+  };
+}
 
 /**
  * Verifies every IPC call originates strictly from the authorized main application window
@@ -108,6 +125,10 @@ function createWindow() {
   mainWindow = win;
 
   win.on('closed', () => {
+    for (const controller of activeOperations.values()) {
+      controller.abort();
+    }
+    activeOperations.clear();
     if (mainWindow === win) mainWindow = null;
   });
 
@@ -130,545 +151,453 @@ app.on('web-contents-created', (_event, contents) => {
   });
 });
 
-function runCmd(file, args, timeoutMs = 45000) {
-  return new Promise((resolve) => {
-    execFile(
-      file,
-      args,
-      { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
-      (err, stdout, stderr) => {
-        if (err) {
-          resolve({ ok: false, error: String(stderr || err.message || 'Command failed').trim() });
-          return;
-        }
-        resolve({ ok: true, stdout: String(stdout || '').trim() });
-      }
-    );
-  });
-}
-
-function measureFolder(dirPath) {
-  try {
-    if (!dirPath || !fs.existsSync(dirPath)) return { sizeMB: 0, fileCount: 0 };
-    let totalBytes = 0;
-    let fileCount = 0;
-    const stack = [dirPath];
-    while (stack.length > 0 && fileCount < 25000) {
-      const current = stack.pop();
-      let entries;
-      try {
-        entries = fs.readdirSync(current, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      for (const entry of entries) {
-        const full = path.join(current, entry.name);
-        if (entry.isDirectory()) {
-          stack.push(full);
-        } else if (entry.isFile()) {
-          try {
-            totalBytes += fs.statSync(full).size;
-            fileCount += 1;
-          } catch {
-            // Skip locked files
-          }
-        }
-      }
+/**
+ * Cancels an in-flight IPC scan or operation by requestId (or all active operations when omitted).
+ */
+handleAuthorized('winsweep:cancel-operation', async (_event, requestId) => {
+  const id = typeof requestId === 'string' ? requestId.trim() : '';
+  if (id) {
+    const controller = activeOperations.get(id);
+    if (controller) {
+      controller.abort();
+      activeOperations.delete(id);
+      return { ok: true, cancelled: 1 };
     }
-    return { sizeMB: Math.round((totalBytes / (1024 * 1024)) * 10) / 10, fileCount };
-  } catch {
-    return { sizeMB: 0, fileCount: 0 };
+    return { ok: true, cancelled: 0 };
   }
-}
-
-function inferVendor(text) {
-  const lower = String(text || '').toLowerCase();
-  if (lower.includes('amd') || lower.includes('radeon') || lower.includes('aticl')) return 'AMD';
-  if (lower.includes('nvidia') || lower.includes('geforce') || lower.includes('nv_')) return 'NVIDIA';
-  if (lower.includes('intel') || lower.includes('igfx') || lower.includes('arc')) return 'Intel';
-  if (lower.includes('realtek') || lower.includes('rtk')) return 'Realtek';
-  if (lower.includes('razer')) return 'Razer';
-  if (lower.includes('logitech')) return 'Logitech';
-  if (lower.includes('corsair')) return 'Corsair';
-  return 'Third-Party Driver';
-}
-
-function expandEnvVars(str) {
-  return String(str || '').replace(/%([^%]+)%/g, (_m, name) => process.env[name] || `%${name}%`);
-}
-
-function cleanBinaryPath(raw) {
-  const trimmed = String(raw || '').trim();
-  if (!trimmed) return '';
-  const quoted = trimmed.match(/^"([^"]+)"/);
-  const candidate = quoted ? quoted[1] : trimmed.split(/\s+[-/]/)[0];
-  return expandEnvVars(candidate.trim());
-}
-
-/**
- * Parses `pnputil.exe /enum-drivers` output into a lookup map keyed by lowercase INF name.
- */
-function parseInstalledDriversMap(rawText) {
-  const map = new Map();
-  const blocks = String(rawText || '').split(/\r?\n\s*\r?\n/);
-  for (const block of blocks) {
-    const infMatch = block.match(/(?:Published Name|Yayımlanan Ad|Published name)\s*:\s*(oem\d+\.inf)/i);
-    if (!infMatch) continue;
-    const origMatch = block.match(/(?:Original Name|Özgün Ad|Original name)\s*:\s*(.+)/i);
-    const provMatch = block.match(/(?:Provider Name|Sağlayıcı Adı|Provider name)\s*:\s*(.+)/i);
-    const classMatch = block.match(/(?:Class Name|Sınıf Adı|Class name)\s*:\s*(.+)/i);
-    const verMatch = block.match(/(?:Driver Version|Sürücü Sürümü|Driver version)\s*:\s*([0-9./\-]+)\s*([0-9.]+)?/i);
-    const infName = infMatch[1].trim().toLowerCase();
-    map.set(infName, {
-      infName,
-      originalName: origMatch ? origMatch[1].trim() : infName,
-      provider: provMatch ? provMatch[1].trim() : 'Unknown Provider',
-      className: classMatch ? classMatch[1].trim() : 'System',
-      version: verMatch && verMatch[2] ? verMatch[2].trim() : verMatch ? verMatch[1].trim() : 'Unknown',
-    });
+  const count = activeOperations.size;
+  for (const controller of activeOperations.values()) {
+    controller.abort();
   }
-  return map;
-}
-
-/**
- * Extracts currently bound `oemXX.inf` names from `pnputil.exe /enum-devices /connected`.
- */
-function parseBoundInfs(rawText) {
-  const bound = new Set();
-  const regex = /(?:Driver Name|Sürücü Adı|Driver name)\s*:\s*(oem\d+\.inf)/gi;
-  let match;
-  while ((match = regex.exec(String(rawText || ''))) !== null) {
-    bound.add(match[1].trim().toLowerCase());
-  }
-  return bound;
-}
-
-function isCriticalDriverClass(className) {
-  const lower = String(className || '').toLowerCase();
-  return CRITICAL_DRIVER_CLASSES.some((c) => lower.includes(c));
-}
-
-function isWithinDirectory(candidatePath, baseDir) {
-  const resolvedBase = path.resolve(baseDir);
-  const resolvedCandidate = path.resolve(candidatePath);
-  const baseWithSep = resolvedBase.endsWith(path.sep) ? resolvedBase : resolvedBase + path.sep;
-  return resolvedCandidate.toLowerCase().startsWith(baseWithSep.toLowerCase());
-}
-
-function hasValidRegHeader(filePath) {
-  try {
-    const fd = fs.openSync(filePath, 'r');
-    const buf = Buffer.alloc(128);
-    const bytesRead = fs.readSync(fd, buf, 0, buf.length, 0);
-    fs.closeSync(fd);
-    if (bytesRead === 0) return false;
-    const slice = buf.subarray(0, bytesRead);
-    // reg.exe export produces UTF-16 LE with BOM (FF FE)
-    const text =
-      bytesRead >= 2 && slice[0] === 0xff && slice[1] === 0xfe
-        ? slice.subarray(2).toString('utf16le')
-        : slice.toString('utf8');
-    return text.trimStart().startsWith('Windows Registry Editor Version 5.00');
-  } catch {
-    return false;
-  }
-}
+  activeOperations.clear();
+  return { ok: true, cancelled: count };
+});
 
 /**
  * Queries real Windows hardware purely through Node built-in `os`, Electron `getGPUInfo`,
- * and direct `pnputil.exe` — zero powershell.exe spawning.
+ * and direct `pnputil.exe` (via System32 absolute path) — zero powershell.exe spawning.
+ * Fully asynchronous, cached/deduplicated, and cancellable via requestId.
  */
-handleAuthorized('winsweep:detect-system', async () => {
+handleAuthorized('winsweep:detect-system', async (_event, options) => {
   if (process.platform !== 'win32') {
     return { ok: false, error: 'Native hardware scan requires Windows 11.' };
   }
 
-  const [pnpRes, devRes] = await Promise.all([
-    runCmd('pnputil.exe', ['/enum-drivers'], 30000),
-    runCmd('pnputil.exe', ['/enum-devices', '/connected'], 30000),
-  ]);
-  const pnputilText = pnpRes.ok ? pnpRes.stdout : '';
-  const boundInfs = devRes.ok ? Array.from(parseBoundInfs(devRes.stdout)) : [];
+  const opts = options && typeof options === 'object' ? options : {};
+  const forceRefresh = Boolean(opts.forceRefresh);
+  const op = startOperation(opts.requestId);
+  const start = Date.now();
+  const summary = createEmptySummary();
 
-  const cpus = os.cpus();
-  const cpuModel = cpus && cpus.length > 0 ? cpus[0].model.trim() : 'Unknown CPU';
-  const osName = typeof os.version === 'function' ? os.version() : 'Windows 11';
-  const osBuild = os.release();
-
-  let gpus = [];
   try {
-    const info = await app.getGPUInfo('basic');
-    if (info && Array.isArray(info.gpuDevice)) {
-      gpus = info.gpuDevice
-        .filter((d) => d && (d.vendorId || d.description))
-        .map((d) => {
-          const desc = String(d.description || '').trim();
-          const vid = Number(d.vendorId || 0);
-          const vendor =
-            vid === 0x1002
-              ? 'AMD'
-              : vid === 0x10de
-              ? 'NVIDIA'
-              : vid === 0x8086
-              ? 'Intel'
-              : inferVendor(desc);
-          return {
-            name: desc || `${vendor} Graphics Adapter`,
-            driverVersion: String(d.driverVersion || 'Detected'),
-            vendor,
-          };
-        });
-    }
-  } catch {
-    // Keep empty GPU array if Electron GPU query unavailable
-  }
+    const [pnpRes, devRes] = await Promise.all([
+      pnpCache.getDrivers({ forceRefresh, signal: op.signal, timeoutMs: 30000 }),
+      pnpCache.getConnectedDevices({ forceRefresh, signal: op.signal, timeoutMs: 30000 }),
+    ]);
 
-  // Fallback to Display class registry query using native reg.exe
-  if (gpus.length === 0) {
-    const displayReg = await runCmd(
-      'reg.exe',
-      [
-        'query',
-        'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}',
-        '/s',
-        '/v',
-        'DriverDesc',
-      ],
-      15000
-    );
-    if (displayReg.ok && displayReg.stdout) {
-      const seen = new Set();
-      for (const line of displayReg.stdout.split(/\r?\n/)) {
-        const m = line.match(/DriverDesc\s+REG_SZ\s+(.+)/i);
-        if (m) {
-          const name = m[1].trim();
-          if (name && !seen.has(name.toLowerCase())) {
-            seen.add(name.toLowerCase());
-            gpus.push({ name, driverVersion: 'Detected', vendor: inferVendor(name) });
+    if (op.signal.aborted) {
+      summary.cancelled = true;
+      summary.durationMs = Date.now() - start;
+      return { ok: false, cancelled: true, error: 'System scan cancelled.', summary };
+    }
+
+    if (!pnpRes.ok) {
+      summary.errors += 1;
+      if (pnpRes.timedOut) summary.timedOut = true;
+    } else {
+      summary.scanned += 1;
+    }
+    if (!devRes.ok) {
+      summary.errors += 1;
+      if (devRes.timedOut) summary.timedOut = true;
+    } else {
+      summary.scanned += 1;
+    }
+
+    const pnputilText = pnpRes.ok ? pnpRes.stdout : '';
+    const boundInfs = devRes.ok ? Array.from(parseBoundInfs(devRes.stdout)) : [];
+
+    const cpus = os.cpus();
+    const cpuModel = cpus && cpus.length > 0 ? cpus[0].model.trim() : 'Unknown CPU';
+    const osName = typeof os.version === 'function' ? os.version() : 'Windows 11';
+    const osBuild = os.release();
+
+    let gpus = [];
+    try {
+      const info = await app.getGPUInfo('basic');
+      if (info && Array.isArray(info.gpuDevice)) {
+        gpus = info.gpuDevice
+          .filter((d) => d && (d.vendorId || d.description))
+          .map((d) => {
+            const desc = String(d.description || '').trim();
+            const vid = Number(d.vendorId || 0);
+            const vendor =
+              vid === 0x1002
+                ? 'AMD'
+                : vid === 0x10de
+                ? 'NVIDIA'
+                : vid === 0x8086
+                ? 'Intel'
+                : inferVendor(desc);
+            return {
+              name: desc || `${vendor} Graphics Adapter`,
+              driverVersion: String(d.driverVersion || 'Detected'),
+              vendor,
+            };
+          });
+      }
+    } catch {
+      summary.skipped += 1;
+    }
+
+    // Fallback to Display class registry query using native reg.exe
+    if (gpus.length === 0 && !op.signal.aborted) {
+      const regBin = resolveSystemBinary('reg.exe');
+      const displayReg = await runCmd(
+        regBin,
+        [
+          'query',
+          'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}',
+          '/s',
+          '/v',
+          'DriverDesc',
+        ],
+        { timeoutMs: 15000, signal: op.signal, windowsHide: true }
+      );
+      if (displayReg.ok && displayReg.stdout) {
+        const seen = new Set();
+        for (const line of displayReg.stdout.split(/\r?\n/)) {
+          const m = line.match(/DriverDesc\s+REG_SZ\s+(.+)/i);
+          if (m) {
+            const name = m[1].trim();
+            if (name && !seen.has(name.toLowerCase())) {
+              seen.add(name.toLowerCase());
+              gpus.push({ name, driverVersion: 'Detected', vendor: inferVendor(name) });
+            }
           }
         }
+      } else if (!displayReg.ok) {
+        summary.skipped += 1;
       }
     }
-  }
 
-  const localAppData = process.env.LOCALAPPDATA || '';
-  const tempDir = process.env.TEMP || '';
+    const localAppData = process.env.LOCALAPPDATA || '';
+    const tempDir = process.env.TEMP || '';
+    const systemRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
 
-  return {
-    ok: true,
-    system: {
-      osName,
-      osBuild,
-      cpu: cpuModel,
-      motherboard: 'Not queried',
-      gpus,
-      pnputilText,
-      boundInfs,
-      junkSizes: {
-        'junk-wu': measureFolder('C:\\Windows\\SoftwareDistribution\\Download'),
-        'junk-ds-temp': measureFolder('C:\\Windows\\System32\\DriverStore\\Temp'),
-        'junk-dx': measureFolder(path.join(localAppData, 'D3DSCache')),
-        'junk-dumps': measureFolder('C:\\Windows\\Minidump'),
-        'junk-temp': measureFolder(tempDir),
+    const folderTargets = [
+      ['junk-wu', path.win32.join(systemRoot, 'SoftwareDistribution', 'Download')],
+      ['junk-ds-temp', path.win32.join(systemRoot, 'System32', 'DriverStore', 'Temp')],
+      ['junk-dx', localAppData ? path.join(localAppData, 'D3DSCache') : ''],
+      ['junk-dumps', path.win32.join(systemRoot, 'Minidump')],
+      ['junk-temp', tempDir],
+    ];
+
+    const junkEntries = await Promise.all(
+      folderTargets.map(async ([id, dir]) => {
+        const res = await measureFolderAsync(dir, {
+          timeoutMs: 8000,
+          maxFiles: 25000,
+          signal: op.signal,
+        });
+        return [id, res];
+      })
+    );
+
+    const junkSizes = {};
+    for (const [id, measured] of junkEntries) {
+      junkSizes[id] = { sizeMB: measured.sizeMB, fileCount: measured.fileCount };
+      summary.scanned += measured.summary.scanned;
+      summary.skipped += measured.summary.skipped;
+      summary.errors += measured.summary.errors;
+      if (measured.summary.timedOut) summary.timedOut = true;
+      if (measured.summary.cancelled) summary.cancelled = true;
+    }
+
+    summary.durationMs = Date.now() - start;
+
+    return {
+      ok: true,
+      cached: Boolean(pnpRes.cached && devRes.cached),
+      summary,
+      system: {
+        osName,
+        osBuild,
+        cpu: cpuModel,
+        motherboard: 'Not queried',
+        gpus,
+        pnputilText,
+        boundInfs,
+        junkSizes,
       },
-    },
-  };
+    };
+  } finally {
+    op.finish();
+  }
 });
 
 /**
- * Direct pnputil.exe driver removal with pre-flight metadata verification,
+ * Direct pnputil.exe driver removal with dry-run default, pre-flight metadata verification,
  * critical-class blocking, active-device checks, and NO `/force` by default.
  */
 handleAuthorized('winsweep:remove-native', async (_event, payload) => {
-  if (process.platform !== 'win32') {
-    return { ok: false, error: 'Driver removal requires Windows 11.' };
+  const opts = payload && typeof payload === 'object' ? payload : {};
+  const op = startOperation(opts.requestId);
+  try {
+    return await removeDriverPackage(payload, {
+      platform: process.platform,
+      pnpCache,
+      signal: op.signal,
+    });
+  } finally {
+    op.finish();
   }
-  if (!payload || typeof payload !== 'object') {
-    return { ok: false, error: 'Invalid removal request payload.' };
-  }
-  const safeInf = String(payload.infName || '').trim().toLowerCase();
-  const execute = Boolean(payload.execute);
-  const allowForce = payload.force === true;
-
-  if (!INF_NAME_RE.test(safeInf)) {
-    return { ok: false, error: 'Invalid INF filename format (expected oemXX.inf).' };
-  }
-
-  const [pnpRes, devRes] = await Promise.all([
-    runCmd('pnputil.exe', ['/enum-drivers'], 30000),
-    runCmd('pnputil.exe', ['/enum-devices', '/connected'], 30000),
-  ]);
-
-  if (!pnpRes.ok) {
-    return { ok: false, error: 'Unable to verify DriverStore package before removal.' };
-  }
-
-  const installedMap = parseInstalledDriversMap(pnpRes.stdout);
-  const driverInfo = installedMap.get(safeInf);
-  if (!driverInfo) {
-    return { ok: false, error: `Driver package ${safeInf} was not found in DriverStore.` };
-  }
-
-  if (isCriticalDriverClass(driverInfo.className)) {
-    return {
-      ok: false,
-      error: `Blocked: ${safeInf} (${driverInfo.className}) belongs to a critical Windows device class.`,
-      driverInfo,
-    };
-  }
-
-  const boundSet = devRes.ok ? parseBoundInfs(devRes.stdout) : new Set();
-  const isBound = boundSet.has(safeInf);
-  if (isBound && !allowForce) {
-    return {
-      ok: false,
-      error: `Blocked: ${safeInf} (${driverInfo.originalName}) is currently in use by a connected device.`,
-      driverInfo,
-      inUse: true,
-    };
-  }
-
-  if (!execute) {
-    return {
-      ok: true,
-      output: `Validated ${safeInf} (${driverInfo.originalName} · ${driverInfo.provider}).`,
-      driverInfo,
-      inUse: isBound,
-    };
-  }
-
-  // Default behavior omits /force; only appended when explicitly requested for non-critical drivers.
-  const args = ['/delete-driver', safeInf, '/uninstall'];
-  if (allowForce) {
-    args.push('/force');
-  }
-
-  const res = await runCmd('pnputil.exe', args, 60000);
-  return res.ok
-    ? { ok: true, output: res.stdout, driverInfo, usedForce: allowForce }
-    : { ok: false, error: res.error, driverInfo, usedForce: allowForce };
 });
 
 /**
  * Pure native reg.exe query scanner for orphaned driver CLSID/COM keys.
- * Skips core Windows system binaries and cross-checks DriverStore packages via pnputil.exe.
+ * Uses bounded concurrency (6 workers), async file existence checks, overall timeout,
+ * AbortSignal cancellation, and skips core Windows system binaries.
  */
-handleAuthorized('winsweep:scan-registry', async () => {
+handleAuthorized('winsweep:scan-registry', async (_event, options) => {
   if (process.platform !== 'win32') {
     return { ok: false, error: 'Registry scan requires Windows 11.' };
   }
 
-  const pnpRes = await runCmd('pnputil.exe', ['/enum-drivers'], 30000);
-  const installedDrivers = pnpRes.ok ? Array.from(parseInstalledDriversMap(pnpRes.stdout).values()) : [];
-  const installedNames = installedDrivers
-    .map((d) => d.originalName.replace(/\.inf$/i, '').toLowerCase())
-    .filter((n) => n.length >= 4);
+  const opts = options && typeof options === 'object' ? options : {};
+  const op = startOperation(opts.requestId);
+  const start = Date.now();
+  const overallDeadline = start + (Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : 45000);
+  const summary = createEmptySummary();
+  const regBin = resolveSystemBinary('reg.exe');
 
-  const roots = [
-    { hive: 'HKLM\\SOFTWARE\\Classes\\CLSID', arch: '64-bit', type: 'COM' },
-    { hive: 'HKLM\\SOFTWARE\\WOW6432Node\\Classes\\CLSID', arch: '32-bit', type: 'COM' },
-  ];
+  try {
+    const pnpRes = await pnpCache.getDrivers({ signal: op.signal, timeoutMs: 30000 });
+    const installedDrivers = pnpRes.ok ? Array.from(parseInstalledDriversMap(pnpRes.stdout).values()) : [];
+    const installedNames = installedDrivers
+      .map((d) => d.originalName.replace(/\.inf$/i, '').toLowerCase())
+      .filter((n) => n.length >= 4);
 
-  const found = [];
-  const seen = new Set();
+    const roots = [
+      { hive: 'HKLM\\SOFTWARE\\Classes\\CLSID', arch: '64-bit', type: 'COM' },
+      { hive: 'HKLM\\SOFTWARE\\WOW6432Node\\Classes\\CLSID', arch: '32-bit', type: 'COM' },
+    ];
 
-  for (const root of roots) {
-    for (const sub of ['InprocServer32', 'LocalServer32']) {
-      const q = await runCmd('reg.exe', ['query', root.hive, '/s', '/f', sub, '/k'], 30000);
-      if (!q.ok || !q.stdout) continue;
+    const found = [];
+    const seen = new Set();
 
-      const lines = q.stdout.split(/\r?\n/);
-      let checks = 0;
-      for (const line of lines) {
-        if (checks >= 800 || found.length >= 150) break;
-        const trimmed = line.trim();
-        const m = trimmed.match(
-          new RegExp(`^(${root.hive.replace(/\\/g, '\\\\')}\\\\(\\{[0-9A-Fa-f-]{36}\\}))\\\\${sub}$`, 'i')
-        );
-        if (!m) continue;
-        const keyPath = m[1];
-        const clsid = m[2];
-        if (!ALLOWED_REG_KEY_RE.test(keyPath)) continue;
-        if (seen.has(keyPath.toLowerCase())) continue;
+    for (const root of roots) {
+      if (op.signal.aborted) {
+        summary.cancelled = true;
+        break;
+      }
+      if (Date.now() > overallDeadline) {
+        summary.timedOut = true;
+        break;
+      }
 
-        checks += 1;
-        const valRes = await runCmd('reg.exe', ['query', trimmed, '/ve'], 5000);
-        if (!valRes.ok || !valRes.stdout) continue;
+      const hiveRegexBase = root.hive.replace(/\\/g, '\\\\');
+      for (const sub of ['InprocServer32', 'LocalServer32']) {
+        if (op.signal.aborted || Date.now() > overallDeadline || found.length >= 150) {
+          if (op.signal.aborted) summary.cancelled = true;
+          else if (Date.now() > overallDeadline) summary.timedOut = true;
+          break;
+        }
 
-        const vm = valRes.stdout.match(/REG_(?:EXPAND_)?SZ\s+(.+)/i);
-        if (!vm) continue;
-        const target = cleanBinaryPath(vm[1]);
-        if (!target || !/^[A-Za-z]:\\/.test(target)) continue;
-        // Skip core Windows OS binaries outside DriverStore\FileRepository or drivers
-        if (CORE_WINDOWS_BINARY_RE.test(target)) continue;
-        if (!DRIVER_PATH_HINT_RE.test(target)) continue;
-        if (fs.existsSync(target)) continue;
-
-        // Cross-check if referencing DriverStore folder or base INF still installed
-        const lowerTarget = target.toLowerCase();
-        const matchesInstalledDriver = installedNames.some(
-          (baseName) => lowerTarget.includes(`\\${baseName}`) || lowerTarget.includes(`/${baseName}`)
-        );
-        if (matchesInstalledDriver) continue;
-
-        seen.add(keyPath.toLowerCase());
-        const nameRes = await runCmd('reg.exe', ['query', keyPath, '/ve'], 5000);
-        const nm = nameRes.ok && nameRes.stdout ? nameRes.stdout.match(/REG_SZ\s+(.+)/i) : null;
-        found.push({
-          keyPath,
-          clsid,
-          keyType: root.type,
-          architecture: root.arch,
-          provider: inferVendor(target),
-          missingTarget: target,
-          displayName: nm ? nm[1].trim() : `Orphaned ${clsid}`,
-          driverVerifiedRemoved: pnpRes.ok && !matchesInstalledDriver,
+        const q = await runCmd(regBin, ['query', root.hive, '/s', '/f', sub, '/k'], {
+          timeoutMs: 25000,
+          signal: op.signal,
+          windowsHide: true,
         });
+        if (!q.ok || !q.stdout) {
+          if (q.timedOut) summary.timedOut = true;
+          if (q.cancelled) summary.cancelled = true;
+          else summary.errors += 1;
+          continue;
+        }
+
+        const subRe = new RegExp(`^(${hiveRegexBase}\\\\(\\{[0-9A-Fa-f-]{36}\\}))\\\\${sub}$`, 'i');
+        const candidates = [];
+        for (const line of q.stdout.split(/\r?\n/)) {
+          if (candidates.length >= 800) break;
+          const trimmed = line.trim();
+          const m = trimmed.match(subRe);
+          if (!m) continue;
+          const keyPath = m[1];
+          const clsid = m[2];
+          if (!ALLOWED_REG_KEY_RE.test(keyPath)) continue;
+          const lowerKey = keyPath.toLowerCase();
+          if (seen.has(lowerKey)) continue;
+          seen.add(lowerKey);
+          candidates.push({ trimmed, keyPath, clsid });
+        }
+
+        await mapWithConcurrency(
+          candidates,
+          6,
+          async ({ trimmed, keyPath, clsid }) => {
+            if (found.length >= 150) {
+              summary.skipped += 1;
+              return;
+            }
+            if (op.signal.aborted) {
+              summary.cancelled = true;
+              return;
+            }
+            if (Date.now() > overallDeadline) {
+              summary.timedOut = true;
+              return;
+            }
+
+            summary.scanned += 1;
+            const valRes = await runCmd(regBin, ['query', trimmed, '/ve'], {
+              timeoutMs: 5000,
+              signal: op.signal,
+              windowsHide: true,
+            });
+            if (!valRes.ok || !valRes.stdout) {
+              if (valRes.errorType === 'permission_denied' || valRes.errorType === 'not_found') {
+                summary.skipped += 1;
+              } else {
+                summary.errors += 1;
+              }
+              return;
+            }
+
+            const vm = valRes.stdout.match(/REG_(?:EXPAND_)?SZ\s+(.+)/i);
+            if (!vm) {
+              summary.skipped += 1;
+              return;
+            }
+            const target = cleanBinaryPath(vm[1]);
+            if (!target || !/^[A-Za-z]:\\/.test(stripExtendedPathPrefix(target))) {
+              summary.skipped += 1;
+              return;
+            }
+            // Skip core Windows OS binaries & protected directories
+            if (isProtectedWindowsBinaryPath(target)) {
+              summary.skipped += 1;
+              return;
+            }
+            if (!DRIVER_PATH_HINT_RE.test(target)) {
+              summary.skipped += 1;
+              return;
+            }
+            if (await fileExistsAsync(target)) {
+              summary.skipped += 1;
+              return;
+            }
+
+            const lowerTarget = target.toLowerCase();
+            const matchesInstalledDriver = installedNames.some(
+              (baseName) => lowerTarget.includes(`\\${baseName}`) || lowerTarget.includes(`/${baseName}`)
+            );
+            if (matchesInstalledDriver) {
+              summary.skipped += 1;
+              return;
+            }
+
+            const nameRes = await runCmd(regBin, ['query', keyPath, '/ve'], {
+              timeoutMs: 5000,
+              signal: op.signal,
+              windowsHide: true,
+            });
+            const nm = nameRes.ok && nameRes.stdout ? nameRes.stdout.match(/REG_SZ\s+(.+)/i) : null;
+            if (found.length < 150) {
+              found.push({
+                keyPath,
+                clsid,
+                keyType: root.type,
+                architecture: root.arch,
+                provider: inferVendor(target),
+                missingTarget: target,
+                displayName: nm ? nm[1].trim() : `Orphaned ${clsid}`,
+                driverVerifiedRemoved: pnpRes.ok && !matchesInstalledDriver,
+              });
+            }
+          },
+          op.signal
+        );
       }
     }
-  }
 
-  return { ok: true, keys: found };
+    summary.durationMs = Date.now() - start;
+    return {
+      ok: !summary.cancelled,
+      cancelled: summary.cancelled,
+      keys: found,
+      summary,
+    };
+  } finally {
+    op.finish();
+  }
 });
 
 /**
  * Secure Registry Removal:
- * - Enforces GUID allowlist
- * - Protects keys pointing to core Windows binaries or existing files
- * - Exports `.reg` backup and verifies backup file exists & is non-empty BEFORE deleting
- * - Aborts deletion immediately if backup fails
+ * - Defaults to DRY-RUN preview unless `{ keyPaths, execute: true }` is explicitly supplied
+ * - Enforces GUID allowlist & protects core Windows binary references
+ * - Exports `.reg` backup and verifies header/size BEFORE deleting
  */
-handleAuthorized('winsweep:remove-registry', async (_event, keyPaths) => {
-  if (process.platform !== 'win32') {
-    return { ok: false, removed: [], failed: [], error: 'Registry cleanup requires Windows 11.' };
-  }
-  const input = Array.isArray(keyPaths) ? keyPaths.slice(0, 200) : [];
-  const safeKeys = Array.from(
-    new Set(
-      input
-        .map((k) => String(k || '').trim().replace(/^HKEY_LOCAL_MACHINE\\/i, 'HKLM\\'))
-        .filter((k) => ALLOWED_REG_KEY_RE.test(k))
-    )
-  );
-
-  if (safeKeys.length === 0) {
-    return { ok: false, removed: [], failed: [], error: 'No valid CLSID/COM driver keys provided.' };
-  }
-
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const desktopDir = path.resolve(app.getPath('desktop'));
-  const backupDir = path.join(desktopDir, `WinSweep-RegBackup-${stamp}`);
-  if (!isWithinDirectory(backupDir, desktopDir)) {
-    return { ok: false, removed: [], failed: [], error: 'Invalid backup directory path.' };
-  }
-
+handleAuthorized('winsweep:remove-registry', async (_event, payload) => {
+  const op = startOperation(payload && !Array.isArray(payload) ? payload.requestId : undefined);
   try {
-    fs.mkdirSync(backupDir, { recursive: true });
-  } catch (err) {
-    return {
-      ok: false,
-      removed: [],
-      failed: [],
-      error: 'Could not create backup folder: ' + (err instanceof Error ? err.message : String(err)),
-    };
+    return await removeRegistryKeys(payload, {
+      platform: process.platform,
+      desktopDir: app.getPath('desktop'),
+      signal: op.signal,
+    });
+  } finally {
+    op.finish();
   }
-
-  const removed = [];
-  const failed = [];
-
-  for (let i = 0; i < safeKeys.length; i++) {
-    const keyPath = safeKeys[i];
-
-    // Re-verify before deletion that the referenced server binary does not exist & is not a core Windows binary
-    let protectedReason = '';
-    for (const sub of ['InprocServer32', 'LocalServer32']) {
-      const valRes = await runCmd('reg.exe', ['query', `${keyPath}\\${sub}`, '/ve'], 5000);
-      if (valRes.ok && valRes.stdout) {
-        const vm = valRes.stdout.match(/REG_(?:EXPAND_)?SZ\s+(.+)/i);
-        if (vm) {
-          const target = cleanBinaryPath(vm[1]);
-          if (CORE_WINDOWS_BINARY_RE.test(target)) {
-            protectedReason = 'Protected core Windows system binary reference.';
-          } else if (target && /^[A-Za-z]:\\/.test(target) && fs.existsSync(target)) {
-            protectedReason = 'Target file still exists on disk.';
-          }
-        }
-      }
-    }
-    if (protectedReason) {
-      failed.push({ keyPath, error: protectedReason });
-      continue;
-    }
-
-    const guidMatch = keyPath.match(/\{[0-9A-Fa-f-]{36}\}/);
-    const shortId = guidMatch ? guidMatch[0].replace(/[^A-Za-z0-9]/g, '').slice(0, 8) : String(i + 1);
-    const backupFile = path.join(backupDir, `key-${i + 1}-${shortId}.reg`);
-
-    const exp = await runCmd('reg.exe', ['export', keyPath, backupFile, '/y'], 20000);
-    let backupReady = false;
-    try {
-      backupReady =
-        exp.ok && fs.existsSync(backupFile) && fs.statSync(backupFile).size > 0 && hasValidRegHeader(backupFile);
-    } catch {
-      backupReady = false;
-    }
-
-    if (!backupReady) {
-      failed.push({
-        keyPath,
-        error: exp.error || 'Backup verification failed; deletion aborted to protect your registry.',
-      });
-      continue;
-    }
-
-    const del = await runCmd('reg.exe', ['delete', keyPath, '/f'], 20000);
-    if (del.ok) {
-      removed.push(keyPath);
-    } else {
-      failed.push({ keyPath, error: del.error || 'Deletion failed (run as Administrator).' });
-    }
-  }
-
-  return { ok: removed.length > 0 || failed.length === 0, removed, failed, backupDir };
 });
 
 /**
  * Lists verified WinSweep `.reg` backup files stored inside Desktop\WinSweep-RegBackup-*.
+ * Uses async fs.promises and skips symlinks.
  */
 handleAuthorized('winsweep:list-registry-backups', async () => {
   if (process.platform !== 'win32') {
     return { ok: false, backups: [], error: 'Registry backup listing requires Windows 11.' };
   }
   const desktopDir = path.resolve(app.getPath('desktop'));
+  const summary = createEmptySummary();
+  const start = Date.now();
   let dirs;
   try {
-    dirs = fs.readdirSync(desktopDir, { withFileTypes: true });
+    dirs = await fs.promises.readdir(desktopDir, { withFileTypes: true });
   } catch (err) {
     return {
       ok: false,
       backups: [],
       error: 'Could not read Desktop backup folders: ' + (err instanceof Error ? err.message : String(err)),
+      summary: { ...summary, errors: 1, durationMs: Date.now() - start },
     };
   }
 
   const backups = [];
   for (const d of dirs) {
-    if (!d.isDirectory() || !BACKUP_DIR_RE.test(d.name)) continue;
+    if (d.isSymbolicLink() || !d.isDirectory() || !BACKUP_DIR_RE.test(d.name)) continue;
     const folderPath = path.join(desktopDir, d.name);
     if (!isWithinDirectory(folderPath, desktopDir)) continue;
     let files;
     try {
-      files = fs.readdirSync(folderPath, { withFileTypes: true });
+      files = await fs.promises.readdir(folderPath, { withFileTypes: true });
     } catch {
+      summary.skipped += 1;
       continue;
     }
     for (const f of files) {
-      if (!f.isFile() || !BACKUP_FILE_RE.test(f.name)) continue;
+      if (f.isSymbolicLink() || !f.isFile() || !BACKUP_FILE_RE.test(f.name)) continue;
       const fullPath = path.join(folderPath, f.name);
       if (!isWithinDirectory(fullPath, folderPath)) continue;
+      summary.scanned += 1;
       try {
-        const stat = fs.statSync(fullPath);
-        if (stat.size <= 0) continue;
+        const stat = await fs.promises.lstat(fullPath);
+        if (stat.isSymbolicLink() || stat.size <= 0) {
+          summary.skipped += 1;
+          continue;
+        }
         backups.push({
           fileName: f.name,
           folderName: d.name,
@@ -676,56 +605,44 @@ handleAuthorized('winsweep:list-registry-backups', async () => {
           sizeBytes: stat.size,
           createdAt: stat.mtime.toISOString(),
         });
-      } catch {
-        // Skip unreadable files
+      } catch (err) {
+        const kind = classifyError(err);
+        if (kind === 'permission_denied' || kind === 'locked') summary.skipped += 1;
+        else summary.errors += 1;
       }
     }
   }
 
   backups.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  return { ok: true, backups: backups.slice(0, 100) };
+  summary.durationMs = Date.now() - start;
+  return { ok: true, backups: backups.slice(0, 100), summary };
 });
 
 /**
  * Restores a validated WinSweep `.reg` backup file strictly confined to Desktop\WinSweep-RegBackup-*.
+ * Defaults to dry-run validation unless `execute === true`.
  */
 handleAuthorized('winsweep:restore-registry', async (_event, payload) => {
-  if (process.platform !== 'win32') {
-    return { ok: false, error: 'Registry restore requires Windows 11.' };
+  const op = startOperation(payload && typeof payload === 'object' ? payload.requestId : undefined);
+  try {
+    return await restoreRegistryBackup(payload, {
+      platform: process.platform,
+      desktopDir: app.getPath('desktop'),
+      signal: op.signal,
+    });
+  } finally {
+    op.finish();
   }
-  const rawPath = payload && typeof payload === 'object' ? String(payload.backupFile || '').trim() : '';
-  if (!rawPath) {
-    return { ok: false, error: 'No backup file specified.' };
-  }
-
-  const desktopDir = path.resolve(app.getPath('desktop'));
-  const resolved = path.resolve(rawPath);
-  if (!isWithinDirectory(resolved, desktopDir)) {
-    return { ok: false, error: 'Backup file must reside inside your Desktop WinSweep backup folder.' };
-  }
-
-  const relParts = path.relative(desktopDir, resolved).split(path.sep);
-  if (relParts.length !== 2 || !BACKUP_DIR_RE.test(relParts[0]) || !BACKUP_FILE_RE.test(relParts[1])) {
-    return { ok: false, error: 'Invalid backup file name or directory.' };
-  }
-
-  if (!fs.existsSync(resolved) || !hasValidRegHeader(resolved)) {
-    return { ok: false, error: 'Selected file is missing or not a valid Windows .reg backup.' };
-  }
-
-  const res = await runCmd('reg.exe', ['import', resolved], 20000);
-  return res.ok
-    ? { ok: true, restoredFile: resolved }
-    : { ok: false, error: res.error || 'Registry restore failed (run as Administrator).' };
 });
 
-// Opens the official Windows 11 System Protection dialog instead of invoking PowerShell silently
+// Opens the official Windows 11 System Protection GUI dialog transparently (windowsHide: false)
 handleAuthorized('winsweep:create-restore-point', async () => {
   if (process.platform !== 'win32') {
     return { ok: false, error: 'System Protection is only available on Windows 11.' };
   }
-  const res = await runCmd('SystemPropertiesProtection.exe', [], 10000);
-  return res.ok ? { ok: true } : { ok: false, error: res.error };
+  const sysProtBin = resolveSystemBinary('SystemPropertiesProtection.exe');
+  const res = await runCmd(sysProtBin, [], { timeoutMs: 10000, windowsHide: false });
+  return res.ok ? { ok: true } : { ok: false, error: res.error, errorType: res.errorType };
 });
 
 app.whenReady().then(() => {

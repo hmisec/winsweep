@@ -1,4 +1,4 @@
-import { Menu, Bell, LayoutGrid, RefreshCw, Sun, Moon } from 'lucide-react';
+import { Menu, Bell, LayoutGrid, RefreshCw, Sun, Moon, X } from 'lucide-react';
 import type { LanguageCode, NavTab } from '../types/app';
 import { t } from '../data/i18n';
 
@@ -7,6 +7,7 @@ interface TopBarProps {
   language: LanguageCode;
   isScanning: boolean;
   onRunScan: () => void;
+  onCancelScan?: () => void;
   unreadCount: number;
   onToggleNotifications: () => void;
   widgetDockOpen: boolean;
@@ -21,6 +22,7 @@ export function TopBar({
   language,
   isScanning,
   onRunScan,
+  onCancelScan,
   unreadCount,
   onToggleNotifications,
   widgetDockOpen,
@@ -29,6 +31,7 @@ export function TopBar({
   onToggleDarkMode,
   onOpenMobileMenu,
 }: TopBarProps) {
+  const isTr = language === 'tr';
   return (
     <header className="h-16 sticky top-0 z-30 theme-topbar-surface backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 px-4 lg:px-6 flex items-center justify-between gap-4 transition-colors duration-150">
       <div className="flex items-center gap-3 min-w-0">
@@ -85,6 +88,18 @@ export function TopBar({
             </span>
           )}
         </button>
+
+        {isScanning && onCancelScan && (
+          <button
+            onClick={onCancelScan}
+            aria-label={isTr ? 'Taramayı iptal et' : 'Cancel scan'}
+            title={isTr ? 'Taramayı iptal et' : 'Cancel scan'}
+            className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-medium border border-red-200 dark:border-red-900/70 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors whitespace-nowrap shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{isTr ? 'İptal' : 'Cancel'}</span>
+          </button>
+        )}
 
         <button
           onClick={onRunScan}

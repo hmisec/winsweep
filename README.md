@@ -40,8 +40,10 @@ bun run lint
 bunx vite build --base=./
 ```
 
-### 4. Validate Electron Scripts & Package for Windows 11
+### 4. Run Automated Tests, Validate Electron Scripts & Package for Windows 11
 ```bash
+npm test
+node --check electron/core.cjs
 node --check electron/main.cjs
 node --check electron/preload.cjs
 npx electron-builder --projectDir . --config electron-builder.json --win --x64 --publish never -c.electronVersion=35.7.5
@@ -55,21 +57,28 @@ Packaged outputs are written to `release/`:
 Every push to `main`/`master`, tag `v*`, or manual trigger (`workflow_dispatch`) runs `.github/workflows/build-windows-exe.yml`:
 
 1. Installs dependencies strictly from `bun.lock`.
-2. Runs TypeScript verification (`bun run lint`), frontend build (`bunx vite build --base=./`), and Electron syntax checks.
-3. Packages `WinSweep-Driver-Studio-Win64.zip` and `WinSweep-Driver-Studio-Setup.exe` using pinned `electron-builder` in an isolated temporary directory.
-4. Optionally signs `.exe` outputs with Windows Authenticode when repository secrets are configured, then verifies every signature with `Get-AuthenticodeSignature`.
-5. Generates and verifies `SHA256SUMS.txt` for all built artifacts and uploads them as the **`WinSweep-Driver-Studio-Windows`** workflow artifact.
+2. Runs TypeScript verification (`bun run lint`), frontend build (`bunx vite build --base=./`), Electron syntax checks (`core.cjs`, `main.cjs`, `preload.cjs`), and zero-dependency automated tests (`npm test`).
+3. Packages `WinSweep-Driver-Studio-Win64.zip` and `WinSweep-Driver-Studio-Setup.exe` using pinned `electron-builder` in an isolated temporary directory (enabling `verifyUpdateCodeSignature=true` automatically when signing secrets are configured).
+4. Optionally signs both the unpacked `win-unpacked\WinSweep Driver Studio.exe` (repackaging `WinSweep-Driver-Studio-Win64.zip`) and installer `.exe` outputs with Windows Authenticode, then validates the full certificate chain and timestamp with `signtool verify /pa /all /v` and `Get-AuthenticodeSignature`.
+5. Generates and verifies `SHA256SUMS.txt`, creates SLSA build provenance attestations (`actions/attest-build-provenance`), and uploads the **`WinSweep-Driver-Studio-Windows`** workflow artifact.
 
 ## Integrity Verification (`SHA256SUMS.txt`)
 
-After downloading **`WinSweep-Driver-Studio-Windows`** from GitHub Actions, verify the checksums in PowerShell before running:
+After downloading **`WinSweep-Driver-Studio-Windows`** from GitHub Actions, verify the checksums before running:
 
 ```powershell
 Get-FileHash .\WinSweep-Driver-Studio-Win64.zip -Algorithm SHA256
 Get-FileHash .\WinSweep-Driver-Studio-Setup.exe -Algorithm SHA256
 ```
 
-Compare each hash with the corresponding line in `SHA256SUMS.txt`.
+Or using built-in `certutil` in Command Prompt:
+
+```cmd
+certutil -hashfile WinSweep-Driver-Studio-Win64.zip SHA256
+certutil -hashfile WinSweep-Driver-Studio-Setup.exe SHA256
+```
+
+Compare each hash with the corresponding line in `SHA256SUMS.txt`. You can also verify GitHub build provenance with `gh attestation verify .\WinSweep-Driver-Studio-Win64.zip --repo hmisec/winsweep`.
 
 ## Code Signing Policy
 
@@ -77,14 +86,14 @@ Compare each hash with the corresponding line in `SHA256SUMS.txt`.
   - `WINDOWS_CERT_PFX_BASE64`: Base64-encoded `.pfx` code signing certificate
   - `WINDOWS_CERT_PASSWORD`: Password for the `.pfx` certificate
   - `WINDOWS_TIMESTAMP_URL`: *(Optional)* RFC 3161 timestamp server URL (defaults to DigiCert)
-- When no certificate secrets are provided, the workflow transparently produces unsigned builds with verified `SHA256SUMS.txt` checksums. Unsigned Electron binaries may trigger Windows SmartScreen or heuristic antivirus warnings.
-- This repository is open-source under the **MIT License** and structured cleanly for [SignPath Foundation](https://signpath.org/) open-source code signing review.
+- When no certificate secrets are provided, the workflow transparently produces unsigned builds with verified `SHA256SUMS.txt` checksums and SLSA build provenance attestations. Unsigned Electron binaries may trigger Windows SmartScreen or heuristic antivirus warnings.
+- This repository is open-source under the **MIT License** and structured cleanly for [SignPath Foundation](https://signpath.org/) open-source code signing or **Azure Trusted Signing**.
 
 ## Türkçe Özet
 
 **WinSweep Driver Studio**, Windows 11 üzerinde eski/yetim DriverStore sürücü paketlerini ve kaldırılmış sürücülerden kalan CLSID/COM kayıt defteri anahtarlarını şeffaf, yedekli ve güvenli biçimde inceleyip temizlemek için geliştirilmiş açık kaynaklı (MIT lisanslı) bir bakım uygulamasıdır.
 
 - **İndirme**: GitHub → **Actions** → yeşil tikli **Build Windows 11 EXE** → **Artifacts** → **`WinSweep-Driver-Studio-Windows`** (önerilen: `WinSweep-Driver-Studio-Win64.zip`).
-- **Doğrulama**: İndirdiğiniz klasörde PowerShell ile `Get-FileHash .\WinSweep-Driver-Studio-Win64.zip -Algorithm SHA256` çıktısını `SHA256SUMS.txt` ile karşılaştırın.
-- **Güvenlik**: Masaüstü çalışma zamanında gizli `powershell.exe` çağrısı, `%TEMP%` açıcı `portable` paket ve varsayılan `/force` parametresi yoktur. Her kayıt defteri silme işleminden önce doğrulanmış `.reg` yedeği alınır.
-- **Yerel Derleme**: `bun install --frozen-lockfile && bun run dev`
+- **Doğrulama**: PowerShell’de `Get-FileHash .\WinSweep-Driver-Studio-Win64.zip -Algorithm SHA256` veya CMD’de `certutil -hashfile WinSweep-Driver-Studio-Win64.zip SHA256` çıktısını `SHA256SUMS.txt` ile karşılaştırın. İsteğe bağlı olarak `gh attestation verify` ile derleme kaynağını (SLSA provenance) doğrulayabilirsiniz.
+- **Güvenlik**: Masaüstü çalışma zamanında gizli `powershell.exe` çağrısı, `%TEMP%` açıcı `portable` paket ve varsayılan `/force` parametresi yoktur. Silme/kaldırma/geri yükleme işlemleri varsayılan `dry-run` korumalıdır ve her kayıt defteri silme işleminden önce doğrulanmış `.reg` yedeği alınır.
+- **Test & Yerel Derleme**: `npm test` · `bun install --frozen-lockfile && bun run dev`

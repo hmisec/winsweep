@@ -17,6 +17,10 @@ env:
 jobs:
   build-windows:
     runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     defaults:
       run:
         shell: pwsh
@@ -52,10 +56,14 @@ jobs:
       - name: Build frontend bundle for desktop
         run: bunx vite build --base=./
 
-      - name: Validate Electron main & preload syntax
+      - name: Validate Electron core, main & preload syntax
         run: |
+          node --check electron/core.cjs
           node --check electron/main.cjs
           node --check electron/preload.cjs
+
+      - name: Run automated security & unit tests
+        run: npm test
 
       - name: Install pinned electron-builder (isolated from app dependencies)
         run: |
@@ -65,12 +73,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Package Windows Installer & Transparent ZIP Bundle
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
           $ebBin = Join-Path $env:RUNNER_TEMP "eb-tools\node_modules\.bin\electron-builder.cmd"
-          & $ebBin --projectDir . --config electron-builder.json --win --x64 --publish never "-c.electronVersion=$env:ELECTRON_VERSION"
+          $hasCert = (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64)) -and (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PASSWORD))
+          $ebArgs = @(
+            "--projectDir", ".",
+            "--config", "electron-builder.json",
+            "--win", "--x64",
+            "--publish", "never",
+            "-c.electronVersion=$env:ELECTRON_VERSION"
+          )
+          if ($hasCert) {
+            Write-Host "Signing secrets detected: enabling verifyUpdateCodeSignature=true for packaged build."
+            $ebArgs += "-c.win.verifyUpdateCodeSignature=true"
+          }
+          & $ebBin @ebArgs
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-      - name: Optional Windows Authenticode Signing
+      - name: Optional Windows Authenticode Signing & Verification
         env:
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
@@ -95,20 +118,43 @@ jobs:
           }
 
           $tsUrl = if ([string]::IsNullOrWhiteSpace($env:WINDOWS_TIMESTAMP_URL)) { "http://timestamp.digicert.com" } else { $env:WINDOWS_TIMESTAMP_URL }
+
+          function Sign-And-Verify($filePath) {
+            $name = Split-Path $filePath -Leaf
+            Write-Host "Signing $name..."
+            & $signtool sign /fd SHA256 /tr $tsUrl /td SHA256 /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD $filePath
+            if ($LASTEXITCODE -ne 0) {
+              Write-Error "signtool sign failed for $name"
+              exit 1
+            }
+            Write-Host "Verifying Authenticode chain and timestamp for $name..."
+            & $signtool verify /pa /all /v $filePath
+            if ($LASTEXITCODE -ne 0) {
+              Write-Error "signtool verify failed for $name"
+              exit 1
+            }
+            $sig = Get-AuthenticodeSignature -FilePath $filePath
+            Write-Host "$name signature status: $($sig.Status)"
+            if ($sig.Status -ne 'Valid') {
+              Write-Error "Invalid Authenticode signature on $($name): $($sig.StatusMessage)"
+              exit 1
+            }
+          }
+
+          # Sign unpacked application executable inside win-unpacked and rebuild the Win64 ZIP bundle
+          $unpackedExe = Join-Path "release" "win-unpacked\WinSweep Driver Studio.exe"
+          if (Test-Path $unpackedExe) {
+            Sign-And-Verify $unpackedExe
+            $zipPath = Join-Path "release" "WinSweep-Driver-Studio-Win64.zip"
+            Write-Host "Repackaging $zipPath with signed application executable..."
+            if (Test-Path $zipPath) { Remove-Item -Path $zipPath -Force }
+            Compress-Archive -Path "release\win-unpacked\*" -DestinationPath $zipPath -CompressionLevel Optimal -Force
+          }
+
+          # Sign installer executables in release/
           $exes = Get-ChildItem -Path release -Filter "*.exe" -File
           foreach ($exe in $exes) {
-            Write-Host "Signing $($exe.Name)..."
-            & $signtool sign /fd SHA256 /tr $tsUrl /td SHA256 /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD $exe.FullName
-            if ($LASTEXITCODE -ne 0) {
-              Write-Error "signtool failed for $($exe.Name)"
-              exit 1
-            }
-            $sig = Get-AuthenticodeSignature -FilePath $exe.FullName
-            Write-Host "$($exe.Name) signature status: $($sig.Status)"
-            if ($sig.Status -ne 'Valid') {
-              Write-Error "Invalid Authenticode signature on $($exe.Name): $($sig.StatusMessage)"
-              exit 1
-            }
+            Sign-And-Verify $exe.FullName
           }
 
       - name: Cleanup temporary signing certificate
@@ -146,6 +192,14 @@ jobs:
             }
           }
           Get-ChildItem -Path release -File | Where-Object { $_.Extension -in '.exe', '.zip', '.txt' } | Select-Object Name, Length
+
+      - name: Attest build provenance (SLSA)
+        uses: actions/attest-build-provenance@v2.4.0
+        with:
+          subject-path: |
+            release/*.exe
+            release/*.zip
+            release/SHA256SUMS.txt
 
       - name: Upload Windows Installer, ZIP & SHA256SUMS artifacts
         uses: actions/upload-artifact@v4.6.2

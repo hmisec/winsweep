@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { X, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { auth, googleProvider, testConnection } from './lib/firebase';
@@ -27,6 +27,7 @@ import type {
   SelectionPreset,
   AIRecommendation,
   SystemHardwareInfo,
+  OperationSummary,
 } from './types/app';
 import {
   DEFAULT_SETTINGS,
@@ -44,11 +45,12 @@ import {
 } from './data/seedData';
 import { t, getLanguageMeta } from './data/i18n';
 import {
-  parsePnputilOutput,
-  parseSystemImport,
+  parsePnputilOutputAsync,
+  parseSystemImportAsync,
   detectBrowserGpu,
   parseRegistryImport,
   generateRegistryRemovalReg,
+  isCriticalDriverClass,
 } from './utils/systemScanner';
 import { speakReminder, formatMB, formatDateTime } from './utils/speech';
 import { downloadTextFile } from './utils/export';
@@ -175,6 +177,16 @@ function uid(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+function formatSummary(summary: Partial<OperationSummary> | undefined, isTr: boolean): string {
+  const scanned = summary?.scanned ?? 0;
+  const skipped = summary?.skipped ?? 0;
+  const errors = summary?.errors ?? 0;
+  const modified = summary?.modified ?? 0;
+  return isTr
+    ? `Taranan: ${scanned}, Atlanan: ${skipped}, Hatalı: ${errors}, Değiştirilen: ${modified}`
+    : `Scanned: ${scanned}, Skipped: ${skipped}, Errors: ${errors}, Modified: ${modified}`;
+}
+
 interface PendingConfirm {
   title: string;
   description: string;
@@ -224,6 +236,13 @@ function WinSweepApp() {
   const [user, setUser] = useState<User | null>(null);
   const [cloudBackups, setCloudBackups] = useState<CloudBackupRecord[]>([]);
   const [cloudBusy, setCloudBusy] = useState(false);
+
+  const driversRef = useRef<DriverItem[]>(drivers);
+  driversRef.current = drivers;
+  const activeScanAbortRef = useRef<AbortController | null>(null);
+  const activeScanRequestIdRef = useRef<string | null>(null);
+  const activeRegistryAbortRef = useRef<AbortController | null>(null);
+  const activeRegistryRequestIdRef = useRef<string | null>(null);
 
   const showToast = useCallback((message: string, type: 'info' | 'success' | 'warning' = 'info') => {
     setToast({ message, type });
@@ -287,13 +306,39 @@ function WinSweepApp() {
     [settings]
   );
 
+  const handleCancelScan = useCallback(() => {
+    const reqId = activeScanRequestIdRef.current;
+    if (activeScanAbortRef.current) {
+      activeScanAbortRef.current.abort();
+      activeScanAbortRef.current = null;
+    }
+    if (reqId && window.winsweepNative?.cancelOperation) {
+      window.winsweepNative.cancelOperation(reqId).catch(() => {});
+    }
+    activeScanRequestIdRef.current = null;
+    setIsScanning(false);
+    const isTr = settings.language === 'tr';
+    showToast(isTr ? 'Sistem taraması iptal edildi.' : 'System scan cancelled.', 'info');
+    addLog('scan', 'warning', isTr ? 'Sistem taraması iptal edildi' : 'System scan cancelled', 'Cancelled by user.');
+  }, [addLog, settings.language, showToast]);
+
   // Real hardware detection on mount (native CIM inside .exe, WebGL GPU inside browser)
   const runNativeOrBrowserScan = useCallback(
-    async (silent = false) => {
+    async (silent = false, forceRefresh = false) => {
+      // Deduplicate: ignore overlapping scans unless cancelled explicitly
+      if (activeScanAbortRef.current) return;
+      const controller = new AbortController();
+      const requestId = uid('scan');
+      activeScanAbortRef.current = controller;
+      activeScanRequestIdRef.current = requestId;
+      const isTr = settings.language === 'tr';
       setIsScanning(true);
       try {
         if (window.winsweepNative?.detectSystem) {
-          const res = await window.winsweepNative.detectSystem();
+          const res = await window.winsweepNative.detectSystem({ requestId, forceRefresh });
+          if (controller.signal.aborted || res.cancelled) {
+            return;
+          }
           if (res.ok && res.system) {
             const sys = res.system;
             const info: SystemHardwareInfo = {
@@ -306,7 +351,12 @@ function WinSweepApp() {
               gpus: sys.gpus || [],
               detectedAt: new Date().toISOString(),
             };
-            const realDrivers = parsePnputilOutput(sys.pnputilText || '', sys.boundInfs || []);
+            const parsed = await parsePnputilOutputAsync(sys.pnputilText || '', sys.boundInfs || [], {
+              signal: controller.signal,
+              timeoutMs: 15000,
+            });
+            if (controller.signal.aborted || parsed.summary.cancelled) return;
+            const realDrivers = parsed.drivers;
             const realUpdates = buildUpdatesFromRealDrivers(realDrivers, info);
             setSystemInfo(info);
             setDrivers(realDrivers);
@@ -322,13 +372,25 @@ function WinSweepApp() {
             }
             setLastScanAt(info.detectedAt);
             setScanCount((c) => c + 1);
+            const combinedSummary: OperationSummary = {
+              scanned: (res.summary?.scanned ?? 0) + parsed.summary.scanned,
+              skipped: (res.summary?.skipped ?? 0) + parsed.summary.skipped,
+              errors: (res.summary?.errors ?? 0) + parsed.summary.errors,
+              modified: 0,
+              timedOut: Boolean(res.summary?.timedOut || parsed.summary.timedOut),
+            };
             addLog(
               'scan',
-              'success',
+              combinedSummary.errors > 0 || combinedSummary.timedOut ? 'warning' : 'success',
               'Native Windows 11 scan completed',
-              `Detected ${info.gpus.map((g) => g.name).join(', ') || info.cpu} and ${realDrivers.length} DriverStore OEM packages.`
+              `${info.gpus.map((g) => g.name).join(', ') || info.cpu} · ${realDrivers.length} OEM pkg · ${formatSummary(combinedSummary, isTr)}`
             );
-            if (!silent) showToast(`Detected ${realDrivers.length} real driver packages.`, 'success');
+            if (!silent) {
+              showToast(
+                `${isTr ? `${realDrivers.length} sürücü paketi tespit edildi.` : `Detected ${realDrivers.length} real driver packages.`} (${formatSummary(combinedSummary, isTr)})`,
+                combinedSummary.errors > 0 ? 'warning' : 'success'
+              );
+            }
           } else if (!silent) {
             showToast(res.error || 'Native scan failed.', 'warning');
           }
@@ -347,7 +409,7 @@ function WinSweepApp() {
               detectedAt: new Date().toISOString(),
             };
             setSystemInfo((prev) => (prev.source === 'ps_import' || prev.source === 'pnputil_txt' ? prev : info));
-            setUpdates((prev) => (prev.length === 0 ? buildUpdatesFromRealDrivers(drivers, info) : prev));
+            setUpdates((prev) => (prev.length === 0 ? buildUpdatesFromRealDrivers(driversRef.current, info) : prev));
             if (!silent) {
               showToast(`Detected GPU: ${gpu.name}. Import winsweep-system.json for full driver list.`, 'info');
             }
@@ -358,10 +420,14 @@ function WinSweepApp() {
           setScanCount((c) => c + 1);
         }
       } finally {
-        setIsScanning(false);
+        if (activeScanAbortRef.current === controller) {
+          activeScanAbortRef.current = null;
+          activeScanRequestIdRef.current = null;
+          setIsScanning(false);
+        }
       }
     },
-    [addLog, drivers, showToast]
+    [addLog, settings.language, showToast]
   );
 
   // Auto-detect on initial load (never loads fake NVIDIA data)
@@ -497,10 +563,20 @@ function WinSweepApp() {
     pushNotification('backup', 'Restore point recorded', label, 'backups');
   };
 
-  const handleImportFile = (rawText: string) => {
-    const { drivers: parsedDrivers, systemInfo: parsedSys } = parseSystemImport(rawText);
+  const handleImportFile = async (rawText: string) => {
+    const isTr = settings.language === 'tr';
+    const { drivers: parsedDrivers, systemInfo: parsedSys, summary } = await parseSystemImportAsync(rawText, {
+      timeoutMs: 15000,
+    });
     if (parsedDrivers.length === 0 && !parsedSys) {
-      showToast('No valid winsweep-system.json or pnputil oemXX.inf entries found.', 'warning');
+      showToast(
+        summary.errors > 0
+          ? isTr
+            ? 'Dosya ayrıştırılamadı (bozuk JSON veya geçersiz pnputil çıktısı).'
+            : 'Could not parse file (corrupt JSON or invalid pnputil output).'
+          : 'No valid winsweep-system.json or pnputil oemXX.inf entries found.',
+        'warning'
+      );
       return;
     }
     const nextInfo: SystemHardwareInfo = parsedSys
@@ -529,28 +605,44 @@ function WinSweepApp() {
     setScanCount((c) => c + 1);
     addLog(
       'scan',
-      'success',
+      summary.errors > 0 ? 'warning' : 'success',
       'Imported real Windows 11 system report',
-      `Loaded ${parsedDrivers.length} drivers${nextInfo.gpus.length ? ` · GPU: ${nextInfo.gpus.map((g) => g.name).join(', ')}` : ''}.`
+      `Loaded ${parsedDrivers.length} drivers${nextInfo.gpus.length ? ` · GPU: ${nextInfo.gpus.map((g) => g.name).join(', ')}` : ''} · ${formatSummary(summary, isTr)}`
     );
-    showToast(`Loaded ${parsedDrivers.length} real drivers from your PC.`, 'success');
+    showToast(
+      `Loaded ${parsedDrivers.length} real drivers (${formatSummary(summary, isTr)}).`,
+      summary.errors > 0 ? 'warning' : 'success'
+    );
   };
 
   const handleApplyPreset = (preset: SelectionPreset) => {
     let ids: string[] = [];
     if (preset === 'minimum') {
-      ids = liveDrivers.filter((d) => d.status === 'orphaned' && d.risk === 'low' && !d.locked).map((d) => d.id);
+      ids = liveDrivers
+        .filter((d) => d.status === 'orphaned' && d.risk === 'low' && !d.locked && !isCriticalDriverClass(d.className))
+        .map((d) => d.id);
     } else if (preset === 'recommended') {
-      ids = liveDrivers.filter((d) => (d.status === 'orphaned' || d.status === 'superseded') && d.risk === 'low').map((d) => d.id);
+      ids = liveDrivers
+        .filter(
+          (d) =>
+            (d.status === 'orphaned' || d.status === 'superseded') &&
+            d.risk === 'low' &&
+            !isCriticalDriverClass(d.className)
+        )
+        .map((d) => d.id);
     } else {
-      ids = liveDrivers.filter((d) => d.status !== 'active' && d.risk !== 'high').map((d) => d.id);
+      ids = liveDrivers
+        .filter((d) => d.status !== 'active' && d.risk !== 'high' && !isCriticalDriverClass(d.className))
+        .map((d) => d.id);
     }
     setSelectedDriverIds(ids);
     showToast(`Applied ${preset} preset (${ids.length} selected).`, 'info');
   };
 
   const handleRequestRemoveDrivers = (ids: string[]) => {
-    const targets = liveDrivers.filter((d) => ids.includes(d.id) && d.risk !== 'high' && d.status !== 'active');
+    const targets = liveDrivers.filter(
+      (d) => ids.includes(d.id) && d.risk !== 'high' && d.status !== 'active' && !isCriticalDriverClass(d.className)
+    );
     if (targets.length === 0) return;
     const hasLocked = targets.some((d) => d.locked);
     const isTr = settings.language === 'tr';
@@ -562,8 +654,8 @@ function WinSweepApp() {
           ? `${targets.length} sürücü paketi pnputil.exe /delete-driver <inf> /uninstall komutuyla (/force OLMADAN) güvenli şekilde kaldırılacak.`
           : `Remove ${targets.length} driver package(s) using native pnputil.exe /delete-driver <inf> /uninstall (without /force by default).`
         : isTr
-        ? `${targets.length} sürücü paketi planınızda işaretlenecek ve güvenli .ps1 kaldırma betiğini dışa aktarabilirsiniz.`
-        : `Update your removal plan for ${targets.length} package(s) and export the safe .ps1 script (no /force by default).`,
+        ? `${targets.length} sürücü paketi planınızda işaretlenecek ve varsayılan dry-run (.ps1 -Execute) kaldırma betiğini dışa aktarabilirsiniz.`
+        : `Update your removal plan for ${targets.length} package(s) and export the safe dry-run-by-default .ps1 script (pass -Execute to apply).`,
       details: targets.map(
         (d) => `${d.infName} · ${d.originalName} · ${d.provider} · ${d.className} (v${d.version})`
       ),
@@ -583,18 +675,30 @@ function WinSweepApp() {
         }
         const succeededIds = new Set<string>();
         const failures: string[] = [];
+        const opSummary: OperationSummary = {
+          scanned: targets.length,
+          skipped: 0,
+          errors: 0,
+          modified: 0,
+        };
 
         if (window.winsweepNative?.removeNative) {
           for (const drv of targets) {
             const res = await window.winsweepNative.removeNative(drv.infName, true, useForce);
-            if (res.ok) {
+            if (res.ok && !res.dryRun) {
               succeededIds.add(drv.id);
+              opSummary.modified += 1;
+            } else if (res.blocked) {
+              opSummary.skipped += 1;
+              failures.push(`${drv.infName}: ${res.error || 'Blocked by safety guard'}`);
             } else {
+              opSummary.errors += 1;
               failures.push(`${drv.infName}: ${res.error || 'Removal failed'}`);
             }
           }
         } else {
           targets.forEach((d) => succeededIds.add(d.id));
+          opSummary.modified = targets.length;
         }
 
         if (succeededIds.size > 0) {
@@ -609,17 +713,16 @@ function WinSweepApp() {
           setTotalReclaimedMB((m) => m + freed);
         }
 
+        const summaryText = formatSummary(opSummary, isTr);
         if (failures.length > 0) {
           addLog(
             'removal',
             succeededIds.size > 0 ? 'warning' : 'critical',
             `Removed ${succeededIds.size}/${targets.length} driver(s)`,
-            failures.join(' | ')
+            `${summaryText} | ${failures.join(' | ')}`
           );
           showToast(
-            isTr
-              ? `${succeededIds.size} kaldırıldı, ${failures.length} başarısız: ${failures[0]}`
-              : `Removed ${succeededIds.size}, failed ${failures.length}: ${failures[0]}`,
+            `${summaryText} · ${failures[0]}`,
             'warning'
           );
         } else {
@@ -627,12 +730,12 @@ function WinSweepApp() {
             'removal',
             hasLocked ? 'warning' : 'success',
             `Removed ${succeededIds.size} driver(s)${useForce ? ' (with /force)' : ''}`,
-            targets.map((d) => d.infName).join(', ')
+            `${summaryText} · ${targets.map((d) => d.infName).join(', ')}`
           );
           showToast(
             isTr
-              ? `${succeededIds.size} sürücü paketi kaldırıldı.`
-              : `Removed ${succeededIds.size} driver package(s).`,
+              ? `${succeededIds.size} sürücü paketi kaldırıldı. (${summaryText})`
+              : `Removed ${succeededIds.size} driver package(s). (${summaryText})`,
             'success'
           );
         }
@@ -643,11 +746,33 @@ function WinSweepApp() {
 
   const activeRegistryKeys = useMemo(() => registryKeys.filter((k) => !k.removed), [registryKeys]);
 
+  const handleCancelRegistryScan = useCallback(() => {
+    const reqId = activeRegistryRequestIdRef.current;
+    if (activeRegistryAbortRef.current) {
+      activeRegistryAbortRef.current.abort();
+      activeRegistryAbortRef.current = null;
+    }
+    if (reqId && window.winsweepNative?.cancelOperation) {
+      window.winsweepNative.cancelOperation(reqId).catch(() => {});
+    }
+    activeRegistryRequestIdRef.current = null;
+    setIsScanningRegistry(false);
+    const isTr = settings.language === 'tr';
+    showToast(isTr ? 'Kayıt defteri taraması iptal edildi.' : 'Registry scan cancelled.', 'info');
+  }, [settings.language, showToast]);
+
   const handleScanRegistry = async () => {
+    if (activeRegistryAbortRef.current) return;
+    const controller = new AbortController();
+    const requestId = uid('regscan');
+    activeRegistryAbortRef.current = controller;
+    activeRegistryRequestIdRef.current = requestId;
+    const isTr = settings.language === 'tr';
     setIsScanningRegistry(true);
     try {
       if (window.winsweepNative?.scanRegistry) {
-        const res = await window.winsweepNative.scanRegistry();
+        const res = await window.winsweepNative.scanRegistry({ requestId, timeoutMs: 45000 });
+        if (controller.signal.aborted || res.cancelled) return;
         if (res.ok && Array.isArray(res.keys)) {
           const now = new Date().toISOString();
           const mapped: RegistryKeyItem[] = res.keys.map((k, idx) => ({
@@ -666,26 +791,36 @@ function WinSweepApp() {
           }));
           setRegistryKeys(mapped);
           setSelectedRegistryIds([]);
-          addLog('scan', 'success', 'Registry CLSID/COM scan completed', `Found ${mapped.length} orphaned driver registry key(s).`);
+          const summaryText = formatSummary(res.summary, isTr);
+          addLog(
+            'scan',
+            (res.summary?.errors ?? 0) > 0 || res.summary?.timedOut ? 'warning' : 'success',
+            'Registry CLSID/COM scan completed',
+            `Found ${mapped.length} orphaned key(s) · ${summaryText}`
+          );
           showToast(
-            settings.language === 'tr'
-              ? `${mapped.length} yetim CLSID/COM kayıt anahtarı bulundu.`
-              : `Found ${mapped.length} orphaned CLSID/COM registry key(s).`,
-            'success'
+            isTr
+              ? `${mapped.length} yetim CLSID/COM kayıt anahtarı bulundu. (${summaryText})`
+              : `Found ${mapped.length} orphaned CLSID/COM registry key(s). (${summaryText})`,
+            (res.summary?.errors ?? 0) > 0 ? 'warning' : 'success'
           );
         } else {
           showToast(res.error || 'Registry scan failed.', 'warning');
         }
       } else {
         showToast(
-          settings.language === 'tr'
+          isTr
             ? 'Tarayıcıda Kayıt Defteri okunamaz. Masaüstü .exe kullanın veya winsweep-registry.json / .reg içe aktarın.'
             : 'Browsers cannot scan the Windows Registry directly. Run inside the Windows .exe or import winsweep-registry.json / .reg.',
           'info'
         );
       }
     } finally {
-      setIsScanningRegistry(false);
+      if (activeRegistryAbortRef.current === controller) {
+        activeRegistryAbortRef.current = null;
+        activeRegistryRequestIdRef.current = null;
+        setIsScanningRegistry(false);
+      }
     }
   };
 
@@ -737,8 +872,9 @@ function WinSweepApp() {
           setConfirmState(null);
           return;
         }
-        const res = await window.winsweepNative.restoreRegistry(backup.backupFile);
-        if (res.ok) {
+        // Explicitly opt out of dry-run only after ConfirmModal confirmation
+        const res = await window.winsweepNative.restoreRegistry(backup.backupFile, true);
+        if (res.ok && !res.dryRun) {
           addLog('backup', 'success', 'Restored registry backup', `${backup.folderName}/${backup.fileName}`);
           showToast(
             isTr ? 'Kayıt defteri yedeği başarıyla geri yüklendi.' : 'Registry backup restored successfully.',
@@ -776,7 +912,11 @@ function WinSweepApp() {
           await createRestorePointInternal(`Pre-Registry Cleanup (${targets.length} keys)`, 'pre_removal');
         }
         if (window.winsweepNative?.removeRegistry) {
-          const res = await window.winsweepNative.removeRegistry(targets.map((k) => k.keyPath));
+          // Explicitly opt out of dry-run only after ConfirmModal confirmation
+          const res = await window.winsweepNative.removeRegistry(
+            targets.map((k) => k.keyPath),
+            true
+          );
           if (!res.ok) {
             addLog('removal', 'critical', 'Registry cleanup aborted', res.error || 'Backup or permission error.');
             showToast(res.error || 'Registry removal failed (run as Administrator).', 'warning');
@@ -793,24 +933,25 @@ function WinSweepApp() {
           setSelectedRegistryIds([]);
           await refreshRegistryBackups();
           const failCount = res.failed?.length || 0;
+          const summaryText = formatSummary(res.summary, isTr);
           addLog(
             'removal',
             failCount > 0 ? 'warning' : 'success',
             `Removed ${removedPaths.size} orphaned CLSID/COM key(s)${failCount > 0 ? `, ${failCount} skipped/failed` : ''}`,
-            failCount > 0
-              ? res.failed.map((f) => `${f.keyPath}: ${f.error}`).join(' | ')
-              : res.backupDir
-              ? `Backed up to ${res.backupDir}`
-              : targets.map((k) => k.clsid).join(', ')
+            `${summaryText}${
+              failCount > 0
+                ? ' | ' + res.failed.map((f) => `${f.keyPath}: ${f.error}`).join(' | ')
+                : res.backupDir
+                ? ` · Backed up to ${res.backupDir}`
+                : ''
+            }`
           );
           showToast(
             failCount > 0
-              ? isTr
-                ? `${removedPaths.size} anahtar yedeklenip silindi, ${failCount} atlandı/başarısız.`
-                : `Removed ${removedPaths.size} key(s); ${failCount} skipped or failed.`
+              ? `${summaryText}`
               : isTr
-              ? `${removedPaths.size} anahtar yedeklenerek silindi.`
-              : `Backed up and removed ${removedPaths.size} key(s).`,
+              ? `${removedPaths.size} anahtar yedeklenerek silindi. (${summaryText})`
+              : `Backed up and removed ${removedPaths.size} key(s). (${summaryText})`,
             failCount > 0 ? 'warning' : 'success'
           );
         } else {
@@ -998,7 +1139,8 @@ function WinSweepApp() {
           activeTab={activeTab}
           language={settings.language}
           isScanning={isScanning}
-          onRunScan={() => runNativeOrBrowserScan(false)}
+          onRunScan={() => runNativeOrBrowserScan(false, true)}
+          onCancelScan={handleCancelScan}
           unreadCount={unreadNotifications.length}
           onToggleNotifications={() => setNotificationsOpen(true)}
           widgetDockOpen={settings.widgetDockOpen}
@@ -1172,6 +1314,7 @@ function WinSweepApp() {
               isNativeDesktop={isNativeDesktop}
               isScanning={isScanningRegistry}
               onScanRegistry={handleScanRegistry}
+              onCancelScan={handleCancelRegistryScan}
               onRefreshBackups={refreshRegistryBackups}
               onRequestRestore={handleRequestRestoreRegistry}
               onImportRegistry={handleImportRegistry}
